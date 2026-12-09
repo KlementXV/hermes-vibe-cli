@@ -1,0 +1,56 @@
+name: tests
+
+# The plugin imports Hermes modules, so the suite runs against upstream Hermes pinned to a known-good
+# commit (Hermes Agent v0.23.6). Bump HERMES_REF when moving to a newer Hermes.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HERMES_REF: a6d60eda2aa6d0bf59189a79647ca8e35600a141
+  PYTHON_VERSION: "3.14"
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out Hermes at the pinned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ env.HERMES_REF }}
+          path: .hermes
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: .hermes/uv.lock
+
+      - name: Install Hermes dependencies (lockfile)
+        working-directory: .hermes
+        run: uv sync --frozen --no-dev --python "$PYTHON_VERSION"
+
+      - name: Byte-compile the plugin
+        run: .hermes/.venv/bin/python -m py_compile *.py tests/*.py
+
+      - name: Run the test suite
+        run: |
+          export HERMES_HOME="$RUNNER_TEMP/hermes-home"
+          mkdir -p "$HERMES_HOME"
+          PYTHONPATH="$GITHUB_WORKSPACE/.hermes" .hermes/.venv/bin/python -m unittest discover -s tests -v

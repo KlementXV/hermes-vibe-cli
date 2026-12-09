@@ -1,0 +1,12 @@
+name: vibe-cli
+kind: model-provider
+version: 0.5.0
+description: Mistral Vibe as a Hermes model provider (warm vibe-app-server with real streaming, vibe -p fallback; Hermes tools over the agent socket, one model call per request, fail closed)
+author: KlementXV
+license: MIT
+requires_hermes: ">=0.23.4"
+platforms: [linux]
+external_dependencies:
+  - name: vibe
+    check: "/opt/vibe/bin/vibe --version"
+    install: "uv tool install mistral-vibe==3.2.1 (see README: Installation)"

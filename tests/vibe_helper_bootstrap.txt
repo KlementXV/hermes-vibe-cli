@@ -1,0 +1,31 @@
+
+import hashlib, importlib.util, os, sys, tempfile, types
+digest = sys.argv[1]
+def trusted(path):
+    try:
+        with open(path, "rb") as handle:
+            source = handle.read()
+    except OSError:
+        return None
+    normalized = source.replace(b"\r\n", b"\n")
+    return source if hashlib.sha256(normalized).hexdigest() == digest else None
+candidates = []
+try:
+    spec = importlib.util.find_spec("mistralai_vibe_local_harness")
+except (ImportError, ValueError):
+    spec = None
+for location in (spec and spec.submodule_search_locations) or ():
+    candidates.append(os.path.join(location, "vibe", '_sandbox_helper.py'))
+candidates.append(
+    os.path.join(tempfile.gettempdir(), 'mistralai-vibe-sandbox-helper', digest + ".py")
+)
+for path in candidates:
+    source = trusted(path)
+    if source is None:
+        continue
+    module = types.ModuleType("_vibe_sandbox_helper")
+    module.__file__ = path
+    sys.modules[module.__name__] = module
+    exec(compile(source, path, "exec"), module.__dict__)
+    sys.exit(module.main(sys.argv[2:]))
+sys.exit(87)
