@@ -127,6 +127,21 @@ HERMES_HOME=$(mktemp -d) PYTHONPATH=/path/to/hermes-agent \
 
 The CI workflow does exactly this against upstream Hermes v0.23.6 and v1.0.0, pinned by commit.
 
+## Releasing
+
+1. Bump `version` in `plugin.yaml` and merge to `main`.
+2. Tag that commit and push the tag:
+
+   ```sh
+   git tag -a v0.6.0 -m "vibe-cli 0.6.0" && git push origin v0.6.0
+   ```
+
+The [`release`](../.github/workflows/release.yml) workflow then runs the tests on the tagged commit,
+checks that the tag matches `plugin.yaml` and is on `main`, and publishes a GitHub release with
+generated notes and the `sha` / `version` pair to use in the Hermes plugin catalog entry. A tag with a
+suffix (`v0.6.0-rc.1`) is published as a prerelease. An existing tag can be released from the
+Actions tab (**release → Run workflow**).
+
 ## Upgrading Vibe
 
 The plugin targets Vibe 3.2.1. For a new version:

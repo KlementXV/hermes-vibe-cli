@@ -7,12 +7,18 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:  # from release.yml, on the commit being released
+    inputs:
+      ref:
+        description: Commit, branch or tag to test
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.workflow }}-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -34,6 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.ref || github.ref }}
           persist-credentials: false
 
       - name: Check out Hermes ${{ matrix.hermes }}
