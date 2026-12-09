@@ -11,7 +11,7 @@ Hermes keeps control of everything: the agent loop, tools and approvals. Vibe ma
 model call** per request. Its native tools are blocked, and the plugin fails closed as soon as Vibe
 steps outside that contract.
 
-- Hermes ≥ 0.23.4, Linux.
+- Hermes ≥ 0.23.6 (tested on 0.23.6 and 1.0.0), Linux.
 - Only documented Vibe interfaces: the app-server protocol, programmatic mode, hooks, `config.toml`
   and `VIBE_<KEY>` variables. No patch, no import of Vibe internals.
 - Can use the global Mistral API or the **EU endpoint** `api.eu.mistral.ai` ([EU endpoint](#eu-endpoint)).
@@ -27,6 +27,7 @@ steps outside that contract.
 - [EU endpoint](#eu-endpoint)
 - [Recommended profile configuration](#recommended-profile-configuration)
 - [Security](#security)
+- [Disclosure](#disclosure)
 - [Settings](#settings)
 - [Observability](#observability)
 - [Tests](#tests)
@@ -125,20 +126,22 @@ cp __init__.py plugin.yaml vibe_cli.py vibe_engine.py vibe_as.py vibe_rs.py vibe
 Hermes reloads the plugin when its files change. To update, replace the files one by one (copy to
 `.new`, then `mv`) and keep a copy of the previous folder.
 
-### 3. Credentials
+### 3. The Mistral key
 
-`<profile>/vibe-cli/credentials.env` holds the Mistral key. The folder must be `700` and the file
-`600`: the plugin refuses a file others can read. It becomes Vibe's `.env`: **every** key in it is
-passed to Vibe, and to no other process.
+The plugin reads its key from Hermes, as `MISTRAL_VIBE_API_KEY` (declared in `requires_env`). Set it
+like any other Hermes secret, for example:
 
 ```sh
-install -d -m 700 "$P/vibe-cli"
-( umask 077 && printf 'MISTRAL_API_KEY=%s\n' "<your Mistral key>" > "$P/vibe-cli/credentials.env" )
+hermes plugins config vibe-cli      # or: Desktop → Settings → Plugins → vibe-cli
 ```
 
-The plugin only reads the key from this file, never from the Hermes `.env`. Also add the pattern
-`*vibe-cli/credentials.env*` to `approvals.deny` in the profile's `config.yaml`, so that the agent
-cannot read it.
+Hermes stores it in the profile's `.env` (or a configured secret source) and the plugin reads it with
+`agent.secret_scope.get_secret`, which honours the active profile. The plugin hands it to Vibe as
+`MISTRAL_API_KEY`, in the environment of the Vibe process only, and never writes it to disk. Hermes'
+own `MISTRAL_API_KEY`, if any, is never passed to Vibe.
+
+A Vibe subscription key and a Mistral API key both work. A new key applies to the next request: warm
+engines started with the old one finish their requests and are replaced.
 
 ### 4. Profile configuration
 
@@ -195,18 +198,18 @@ By default Vibe calls `https://api.mistral.ai/v1`, the global endpoint, which do
 data stays in the EU. Mistral also offers the European endpoint `https://api.eu.mistral.ai/v1`,
 which Vibe knows.
 
-Vibe reads its configuration from `VIBE_<KEY>` variables, and its `providers` list is merged by name.
-Redefining the `mistral` provider with another `api_base` is therefore enough, **without changing
-Vibe or the plugin**. Add this line to `<profile>/vibe-cli/credentials.env`, on a single line:
+Set `MISTRAL_VIBE_API_BASE` in the profile's `.env`:
 
 ```sh
-VIBE_PROVIDERS=[{"name":"mistral","api_base":"https://api.eu.mistral.ai/v1","api_key_env_var":"MISTRAL_API_KEY","browser_auth_base_url":"https://console.mistral.ai","browser_auth_api_base_url":"https://console.mistral.ai/api","backend":"mistral"}]
+MISTRAL_VIBE_API_BASE=https://api.eu.mistral.ai/v1
 ```
 
-- It applies to `vibe -p` and to the warm engines: both Vibe homes use the same `credentials.env`.
-- Engines that are already warm keep the old endpoint until they stop. To switch at once, remove and
-  restore `run-server.json`.
-- To go back to the global endpoint, delete the line. The same key works on both endpoints.
+The plugin passes it to Vibe as a `VIBE_PROVIDERS` override of the `mistral` provider (Vibe merges
+that list by name), without changing Vibe. Only `https://<host>.mistral.ai/v1` is accepted.
+
+- It applies to `vibe -p` and to the warm engines. Warm engines started with the old endpoint are
+  replaced at the next request.
+- To go back to the global endpoint, remove the line. The same key works on both endpoints.
 
 To check which endpoint is used, look at Vibe's catalogue cache after a call; it is keyed by the API
 URL (`home-rs` is the warm engines' home, `home` the one of `vibe -p`):
@@ -216,7 +219,7 @@ grep -o 'https://api[a-z.]*mistral.ai/v1' "$P/vibe-cli/home-rs/model_catalog_cac
 # expected: https://api.eu.mistral.ai/v1
 ```
 
-`VIBE_PROVIDERS` only applies to calls that go through Vibe. The profile's other calls (fallback
+`MISTRAL_VIBE_API_BASE` only applies to calls that go through Vibe. The profile's other calls (fallback
 provider, vision, titles…) use their own `base_url`.
 
 ## Recommended profile configuration
@@ -255,8 +258,9 @@ Why:
   (`search_tool_functions`). The plugin blocks the call and the title fails.
 - **`fallback_providers`:** the error classes decide when Hermes switches
   ([Observability](#observability)).
-- **Keys:** `${VAR}` and `key_env` are read from the Hermes profile `.env`, which must then hold its
-  own `MISTRAL_API_KEY`, in addition to `credentials.env`.
+- **Keys:** `${VAR}` and `key_env` are read from the Hermes profile `.env`. Here the fallback and
+  vision use a Mistral API key (`MISTRAL_API_KEY`), separate from the Vibe key
+  (`MISTRAL_VIBE_API_KEY`).
 
 ## Security
 
@@ -265,7 +269,7 @@ Why:
   hook, a single model call, and fail closed (`native_tool`). Each layer was tested on its own.
 - **A sandbox that runs nothing** for warm engines: only Vibe's skills scan, recognised by its exact
   shape (helper fingerprint), gets a fixed answer.
-- **Process isolation:** an environment without Hermes secrets (only the keys of `credentials.env`),
+- **Process isolation:** an environment without Hermes secrets (only the Vibe key and endpoint),
   folders `700`, socket `600`, a dedicated process session, stop by SIGTERM then SIGKILL. One warm
   engine per profile: two profiles never share an engine or credentials.
 - **Conversations on disk:** Vibe's session log is deleted after each run. Abandoned runs are swept
@@ -274,6 +278,27 @@ Why:
   would have the rights that the Hermes `terminal` tools already have.
 
 Threat model and audit: [docs/security.md](docs/security.md).
+
+## Disclosure
+
+What the plugin does on your machine, before you install it:
+
+- **Unofficial.** Not affiliated with or endorsed by Mistral AI. Whether calls are billed to a Vibe
+  subscription or as pay-as-you-go API usage is decided by Mistral, not by the plugin.
+- **Runs a separately installed program.** It starts the Mistral Vibe CLI (`vibe -p`) and, when
+  enabled, keeps `vibe-app-server` processes running in the background: at most one per profile and
+  Hermes process, at most `max_warm_engines` (3 by default) in total, each stopped after
+  `warm_seconds` (10 min by default) without requests.
+- **Network.** Vibe sends the conversation, the declared Hermes tool schemas and the tool results to
+  the Mistral API (`api.mistral.ai`, or `api.eu.mistral.ai` with `MISTRAL_VIBE_API_BASE`). The plugin
+  itself makes no network call.
+- **Credentials.** It reads one secret, `MISTRAL_VIBE_API_KEY`, through Hermes (`get_secret`), and
+  passes it to the Vibe process only. It reads no credential file.
+- **Files.** It writes under `<profile>/vibe-cli/` only: two Vibe homes with managed configuration
+  files, per-request run folders and Vibe session logs (deleted after each request), small state files
+  (reasoning levels, metrics) and, for warm engines, lock files under `$HERMES_HOME/vibe-cli/`.
+- **No telemetry, no self-update.** It runs nothing but Vibe, never runs a tool itself, and never
+  approves anything on Hermes' behalf.
 
 ## Settings
 
@@ -285,7 +310,8 @@ Threat model and audit: [docs/security.md](docs/security.md).
 | `HERMES_VIBE_CLI_COMMAND` | `/opt/vibe/bin/vibe` | Vibe binary. |
 | `<profile>/vibe-cli/run-server.json` | absent (`vibe -p`) | Warm engine of the profile. |
 | `$HERMES_HOME/vibe-cli/warm-engines.json` | `max_warm_engines` 3, `evict_after_idle_seconds` 60, `max_channels_per_engine` 8 | Shared warm-engine pool. |
-| `VIBE_PROVIDERS` in `credentials.env` | absent (global endpoint) | Mistral API endpoint ([EU endpoint](#eu-endpoint)). |
+| `MISTRAL_VIBE_API_KEY` | (required) | The Mistral key Vibe uses, read through Hermes. |
+| `MISTRAL_VIBE_API_BASE` | absent (global endpoint) | Mistral API endpoint ([EU endpoint](#eu-endpoint)). |
 
 Full reference, updates, rollback and Vibe upgrades: [docs/operations.md](docs/operations.md).
 
@@ -318,7 +344,7 @@ Full table: [docs/operations.md](docs/operations.md#error-classes).
 
 ## Tests
 
-155 tests (92 in `test_vibe_cli.py`, 63 in `test_app_server.py`) run without network, against a fake
+159 tests (95 in `test_vibe_cli.py`, 64 in `test_app_server.py`) run without network, against a fake
 `vibe`, a fake run-server and a fake app-server that follow the documented protocols. They import
 Hermes modules, so they run with the Python environment of a Hermes checkout:
 
@@ -331,7 +357,7 @@ Always set a throw-away `HERMES_HOME`: without it, a test that starts threads wo
 real Hermes state.
 
 The [`tests`](.github/workflows/tests.yml) workflow runs the suite on every push and pull request,
-against upstream Hermes pinned in `HERMES_REF` (v0.23.6) with the dependencies of its `uv.lock`.
+against upstream Hermes v0.23.6 and v1.0.0 (pinned by commit), with the dependencies of their `uv.lock`.
 
 ## Repository layout
 

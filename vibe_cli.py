@@ -74,7 +74,14 @@ DEFAULT_COMMAND = "/opt/vibe/bin/vibe"
 COMMAND_ENV_VAR = "HERMES_VIBE_CLI_COMMAND"
 MAX_TOKENS_ENV_VAR = "HERMES_VIBE_CLI_MAX_TOKENS"
 STATE_DIR_NAME = "vibe-cli"
-CREDENTIALS_FILE = "credentials.env"
+# The Vibe key, read through Hermes (``agent.secret_scope.get_secret``: the profile's ``.env`` or another
+# secret source) and passed to Vibe as ``MISTRAL_API_KEY`` in its environment, never written to disk.
+API_KEY_ENV_VAR = "MISTRAL_VIBE_API_KEY"
+# Optional Mistral endpoint (``https://api.eu.mistral.ai/v1`` for the EU), passed as ``VIBE_PROVIDERS``.
+API_BASE_ENV_VAR = "MISTRAL_VIBE_API_BASE"
+API_BASE_RE = re.compile(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.mistral\.ai/v1\Z")
+# Before 0.5.0 the key lived in ``<state>/credentials.env``, linked as each Vibe home's ``.env``.
+LEGACY_CREDENTIALS_LINK = "../credentials.env"
 LEVELS_FILE = "thinking-levels.json"
 HOOK_SCRIPT = Path(__file__).with_name("vibe_hook.py")
 
@@ -272,33 +279,54 @@ def _ensure_managed(path: Path, expected: str) -> None:
                                  "recreate it.")
 
 
+def vibe_credentials() -> dict[str, str]:
+    """Vibe's credentials for the current request, from Hermes (``get_secret``, which honours the active
+    profile): ``MISTRAL_API_KEY`` and, when an endpoint is set, ``VIBE_PROVIDERS``. Read in the request's
+    own context, never in a background thread (a multiplexing gateway has no profile scope there)."""
+    try:
+        from agent.secret_scope import get_secret
+    except ImportError:  # outside Hermes (never in production): the process environment
+        get_secret = os.environ.get  # noqa: N806
+    try:
+        key = (get_secret(API_KEY_ENV_VAR) or "").strip()
+        base = (get_secret(API_BASE_ENV_VAR) or "").strip()
+    except Exception as exc:  # UnscopedSecretError: a request without a profile scope
+        raise VibeCLIConfigError(f"{LABEL}: cannot read {API_KEY_ENV_VAR} for this profile ({exc}).") from None
+    if not key:
+        raise VibeCLIConfigError(f"{LABEL}: {API_KEY_ENV_VAR} is not set for this profile "
+                                 f"(hermes plugins config {PROVIDER_NAME}).")
+    if any(ch in key for ch in "\r\n\0"):
+        raise VibeCLIConfigError(f"{LABEL}: {API_KEY_ENV_VAR} holds a line break.")
+    env = {"MISTRAL_API_KEY": key}
+    if base:
+        if not API_BASE_RE.match(base):
+            raise VibeCLIConfigError(f"{LABEL}: {API_BASE_ENV_VAR}={base!r} must look like "
+                                     "https://api.eu.mistral.ai/v1.")
+        env["VIBE_PROVIDERS"] = json.dumps([{
+            "name": "mistral", "api_base": base, "api_key_env_var": "MISTRAL_API_KEY",
+            "browser_auth_base_url": "https://console.mistral.ai",
+            "browser_auth_api_base_url": "https://console.mistral.ai/api", "backend": "mistral"}],
+            separators=(",", ":"))
+    return env
+
+
+def credentials_fingerprint(credentials: dict[str, str]) -> str:
+    """Identifies a set of credentials in memory (a warm engine started with other ones is retired)."""
+    return hashlib.sha256(json.dumps(credentials, sort_keys=True).encode()).hexdigest()
+
+
 def ensure_vibe_home(ctx: ProfileContext, name: str = "home", hook: Path = HOOK_SCRIPT) -> Path:
     """Create (first use) and check one of the profile's Vibe homes: ``home`` (``vibe -p``) or
-    ``home-rs`` (run-server, with its own hook). Both use the profile's credentials and store."""
-    credentials = ctx.state_dir / CREDENTIALS_FILE
-    try:
-        info = credentials.lstat()
-    except FileNotFoundError:
-        raise VibeCLIConfigError(
-            f"{LABEL}: no credentials at {credentials}. Run scripts/setup-vibe-cli.sh for this profile.") from None
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-        raise VibeCLIConfigError(f"{LABEL}: {credentials} must be a regular file owned by this user.")
-    mode = info.st_mode & 0o777
-    # Group bits are tolerated: the pod's fsGroup re-adds g+rw on the whole PVC at every start.
-    if mode & 0o007:
-        raise VibeCLIConfigError(f"{LABEL}: {credentials} must not be accessible to others (mode {mode:o}).")
+    ``home-rs`` (warm engines, with their own hook). Both use the profile's session store."""
     home = ctx.state_dir / name
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(home, 0o700)
-    env_link = home / ".env"
-    if not env_link.is_symlink():
-        if os.path.lexists(env_link) and not env_link.is_symlink():  # re-check: a sibling may have just linked it
-            raise VibeCLIConfigError(f"{LABEL}: {env_link} must be the plugin's symlink to {CREDENTIALS_FILE}.")
-        staged = home / f".env.{os.getpid()}.{secrets.token_hex(4)}"
-        staged.symlink_to(Path("..") / CREDENTIALS_FILE)
-        os.replace(staged, env_link)
-    if env_link.resolve() != credentials.resolve():
-        raise VibeCLIConfigError(f"{LABEL}: {env_link} does not point at {credentials}.")
+    env_file = home / ".env"
+    if env_file.is_symlink() and os.readlink(env_file) == LEGACY_CREDENTIALS_LINK:
+        with contextlib.suppress(FileNotFoundError):  # a sibling request may have removed it first
+            env_file.unlink()
+    if os.path.lexists(env_file):  # Vibe would load it: credentials come from Hermes only
+        raise VibeCLIConfigError(f"{LABEL}: remove {env_file}; the Vibe key is read from {API_KEY_ENV_VAR}.")
     _ensure_managed(home / "config.toml", render_managed_config())
     sessions = ctx.state_dir / SESSIONS_DIR_NAME
     sessions.mkdir(exist_ok=True, mode=0o700)
@@ -492,11 +520,13 @@ def remove_sessions(sessions: Path, session_ids: set[str]) -> None:
             logger.warning("%s: session store %s refused: %s", LABEL, sessions.joinpath(*parts), type(exc).__name__)
 
 
-def build_child_env(home: Path, command: str, *, run: Path, model: str,
+def build_child_env(home: Path, command: str, *, run: Path, model: str, credentials: dict[str, str],
                     environ: dict[str, str] | None = None) -> dict[str, str]:
-    """The whole environment of the Vibe child (hooks included): an allowlist plus Vibe's locations."""
+    """The whole environment of the Vibe child (hooks included): an allowlist, Vibe's locations and the
+    credentials of ``vibe_credentials``."""
     source = os.environ if environ is None else environ
     env = {name: source[name] for name in PASSTHROUGH_ENV if source.get(name)}
+    env.update(credentials)
     bin_dir = str(Path(command).parent) if os.sep in command else ""
     env.update({
         "PATH": ":".join(part for part in (bin_dir, "/usr/local/bin", "/usr/bin", "/bin") if part),
@@ -1142,13 +1172,14 @@ class VibeCLIClient:
         text was shown ends the answer with a notice instead of an error."""
         started = time.monotonic()
         home = ensure_vibe_home(ctx, _eng.HOME_NAME, _eng.HOOK_SCRIPT)
+        credentials = vibe_credentials()
         thinking = map_thinking(effort, load_levels(ctx).get(model))
         declared, names = declare_tools(tools, tool_choice)
         system_text, prompt_text = render_conversation(messages, tool_choice, tools_declared=bool(declared))
         time_limit = min(MAX_TIME_LIMIT_S, max(10, int(timeout_s)))
         with contextlib.suppress(Exception):
             housekeep(ctx)
-        server, why, fresh = _as.POOL.get(ctx, home, self.command, settings)
+        server, why, fresh = _as.POOL.get(ctx, home, self.command, settings, credentials)
         if server is None:
             yield from self._p_chunks(ctx, model, messages, tools, tool_choice, effort, timeout_s, why)
             return
@@ -1299,6 +1330,7 @@ class VibeCLIClient:
         started = time.monotonic()
         ctx = ctx or resolve_profile_context()
         home = ensure_vibe_home(ctx)
+        credentials = vibe_credentials()
         thinking = map_thinking(effort, load_levels(ctx).get(model))
         declared, names = declare_tools(tools, tool_choice)
         system_text, prompt_text = render_conversation(messages, tool_choice, tools_declared=bool(declared))
@@ -1306,9 +1338,10 @@ class VibeCLIClient:
         with contextlib.suppress(Exception):
             housekeep(ctx)
         if settings is not None and settings.enabled and settings.engine == "run-server":
-            result, fallback = self._run_rs(ctx, settings, started=started, model=model, thinking=thinking,
-                                            declared=declared, names=names, system_text=system_text,
-                                            prompt_text=prompt_text, time_limit=time_limit)
+            result, fallback = self._run_rs(ctx, settings, credentials, started=started, model=model,
+                                            thinking=thinking, declared=declared, names=names,
+                                            system_text=system_text, prompt_text=prompt_text,
+                                            time_limit=time_limit)
             if result is not None:
                 return result
             started = time.monotonic()  # the vibe -p run is logged on its own line
@@ -1334,7 +1367,8 @@ class VibeCLIClient:
                 try:
                     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                             cwd=run / "work", env=build_child_env(home, self.command, run=run,
-                                                                                    model=model),
+                                                                                    model=model,
+                                                                                    credentials=credentials),
                                             close_fds=True, pass_fds=(lock,), start_new_session=True)
                 except FileNotFoundError as exc:
                     raise VibeCLIConfigError(f"{LABEL}: command {self.command!r} not found "
@@ -1394,13 +1428,14 @@ class VibeCLIClient:
             finally:
                 os.close(lock)
 
-    def _run_rs(self, ctx: ProfileContext, settings: Any, *, started: float, model: str, thinking: str,
+    def _run_rs(self, ctx: ProfileContext, settings: Any, credentials: dict[str, str], *, started: float,
+                model: str, thinking: str,
                 declared: list[dict[str, Any]], names: dict[str, str], system_text: str, prompt_text: str,
                 time_limit: int) -> tuple[RunResult | None, str]:
         """The request through the profile's run-server: (result, "-"), or (None, reason) when it must
         run in ``vibe -p`` mode instead (no server, or a failure that certainly never reached the model)."""
         home = ensure_vibe_home(ctx, _rs.HOME_NAME, _rs.HOOK_SCRIPT)
-        server, why = _rs.POOL.get(ctx, home, self.command, settings)
+        server, why = _rs.POOL.get(ctx, home, self.command, settings, credentials)
         if server is None:
             return None, why
         marks: dict[str, float] = {}

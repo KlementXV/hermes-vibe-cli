@@ -30,8 +30,10 @@ vc = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = vc
 spec.loader.exec_module(vc)
 
+# Hermes' own secrets: none may reach Vibe. The Vibe key (VIBE_KEY) reaches it as MISTRAL_API_KEY only.
+VIBE_KEY = "vibe-key-FAKE"
 SECRETS = {
-    "MISTRAL_API_KEY": "sk-mistral-api-SECRET", "MISTRAL_VIBE_API_KEY": "sk-vibe-SECRET",
+    "MISTRAL_API_KEY": "sk-mistral-api-SECRET",
     "OPENAI_API_KEY": "sk-openai-SECRET", "TELEGRAM_BOT_TOKEN": "123:tg-SECRET", "GH_TOKEN": "ghp_SECRET",
     "HERMES_DASHBOARD_PASSWORD": "pw-SECRET",
 }
@@ -66,7 +68,7 @@ class Base(unittest.TestCase):
         for home in (self.root, self.profile, self.other):
             self.provision(home)
         env = {"HERMES_HOME": str(self.profile), vc.COMMAND_ENV_VAR: str(self.command),
-               "LANG": "C.UTF-8", **SECRETS}
+               "LANG": "C.UTF-8", **SECRETS, vc.API_KEY_ENV_VAR: VIBE_KEY}
         self.env = mock.patch.dict(os.environ, env)
         self.env.start()
 
@@ -75,11 +77,7 @@ class Base(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def provision(self, home: Path):
-        state = home / vc.STATE_DIR_NAME
-        state.mkdir(parents=True, exist_ok=True)
-        cred = state / vc.CREDENTIALS_FILE
-        cred.write_text("MISTRAL_API_KEY=vibe-key-FAKE\n")
-        cred.chmod(0o600)
+        (home / vc.STATE_DIR_NAME).mkdir(parents=True, exist_ok=True)
 
     def behaviour(self, home: Path | None = None, **data):
         ((home or self.profile) / vc.STATE_DIR_NAME / "fake-behaviour.json").write_text(json.dumps(data))
@@ -107,12 +105,14 @@ class TestLaunch(Base):
         env = self.launches()[0]["env"]
         for value in SECRETS.values():
             self.assertNotIn(value, json.dumps(env))
-        self.assertNotIn("MISTRAL_API_KEY", env)
+        self.assertEqual(env["MISTRAL_API_KEY"], VIBE_KEY)
+        self.assertNotIn(vc.API_KEY_ENV_VAR, env)
+        self.assertNotIn("VIBE_PROVIDERS", env)
         home = self.profile / vc.STATE_DIR_NAME / "home"
         self.assertEqual(env["VIBE_HOME"], str(home))
         self.assertEqual(env["HOME"], str(home))
         self.assertEqual(env["HERMES_VIBE_MODEL"], "zai-glm-5-3")
-        allowed = {"PATH", "HOME", "VIBE_HOME", "TMPDIR", "VIBE_TOKEN_STORE", "PYTHONNOUSERSITE", "NO_COLOR",
+        allowed = {"PATH", "HOME", "VIBE_HOME", "TMPDIR", "MISTRAL_API_KEY", "VIBE_TOKEN_STORE", "PYTHONNOUSERSITE", "NO_COLOR",
                    "VIBE_SESSION_LOGGING__ENABLED", "VIBE_SESSION_LOGGING__SAVE_DIR",
                    "HERMES_VIBE_CAPTURE", "HERMES_VIBE_MODEL", *vc.PASSTHROUGH_ENV}
         # The fake runs under /bin/sh, which may add PWD/SHLVL/_.
@@ -284,28 +284,63 @@ class TestFailClosed(Base):
         self.assertTrue(vc.classify_api_error(vc.VibeCLIConfigError("x"))["should_fallback"])
         self.assertIsNone(vc.classify_api_error(ValueError("other provider")))
 
-    def test_credentials_symlink_refused(self):
-        cred = self.profile / vc.STATE_DIR_NAME / vc.CREDENTIALS_FILE
-        real = self.tmp / "elsewhere.env"
-        cred.rename(real)
-        cred.symlink_to(real)
-        self.assert_fails(vc.VibeCLIConfigError)
 
     def test_invalid_max_tokens_env(self):
         with mock.patch.dict(os.environ, {vc.MAX_TOKENS_ENV_VAR: "lots"}):
             self.assert_fails(vc.VibeCLIConfigError)
 
-    def test_missing_credentials(self):
-        (self.profile / vc.STATE_DIR_NAME / vc.CREDENTIALS_FILE).unlink()
-        self.assert_fails(vc.VibeCLIConfigError)
+    def test_missing_key(self):
+        for value in ("", "   "):
+            with mock.patch.dict(os.environ, {vc.API_KEY_ENV_VAR: value}):
+                self.assert_fails(vc.VibeCLIConfigError)
+        self.assertEqual(self.launches(), [])
 
-    def test_credentials_readable_by_others(self):
-        (self.profile / vc.STATE_DIR_NAME / vc.CREDENTIALS_FILE).chmod(0o604)
-        self.assert_fails(vc.VibeCLIConfigError)
+    def test_key_with_line_break_refused(self):
+        with mock.patch.dict(os.environ, {vc.API_KEY_ENV_VAR: "abc\nVIBE_PROVIDERS=x"}):
+            self.assert_fails(vc.VibeCLIConfigError)
+        self.assertEqual(self.launches(), [])
 
-    def test_credentials_group_bits_after_fsgroup_are_accepted(self):
-        (self.profile / vc.STATE_DIR_NAME / vc.CREDENTIALS_FILE).chmod(0o660)
+    def test_key_comes_from_the_profile_secret_scope(self):
+        from agent.secret_scope import reset_secret_scope, set_secret_scope
+
+        token = set_secret_scope({vc.API_KEY_ENV_VAR: "scoped-key"}, profile_home=str(self.profile))
+        try:
+            self.create()
+        finally:
+            reset_secret_scope(token)
+        self.assertEqual(self.launches()[0]["env"]["MISTRAL_API_KEY"], "scoped-key")
+
+    def test_eu_endpoint(self):
+        with mock.patch.dict(os.environ, {vc.API_BASE_ENV_VAR: "https://api.eu.mistral.ai/v1"}):
+            self.create()
+        providers = json.loads(self.launches()[0]["env"]["VIBE_PROVIDERS"])
+        self.assertEqual(providers[0]["name"], "mistral")
+        self.assertEqual(providers[0]["api_base"], "https://api.eu.mistral.ai/v1")
+        self.assertEqual(providers[0]["api_key_env_var"], "MISTRAL_API_KEY")
+
+    def test_invalid_endpoint_refused(self):
+        for base in ("http://api.eu.mistral.ai/v1", "https://evil.example/v1", "https://api.mistral.ai.evil.io/v1",
+                     "https://user@api.mistral.ai/v1", "https://api.mistral.ai/v1/../x", "https://api.mistral.ai/v2",
+                     "https://api.mistral.ai:8443/v1", "https://api.mistral.ai/v1?x=1"):
+            with mock.patch.dict(os.environ, {vc.API_BASE_ENV_VAR: base}):
+                self.assert_fails(vc.VibeCLIConfigError)
+        self.assertEqual(self.launches(), [])
+
+    def test_legacy_credentials_link_is_removed(self):
+        home = self.profile / vc.STATE_DIR_NAME / "home"
+        home.mkdir(parents=True)
+        (self.profile / vc.STATE_DIR_NAME / "credentials.env").write_text("MISTRAL_API_KEY=old-key\n")
+        (home / ".env").symlink_to(vc.LEGACY_CREDENTIALS_LINK)
         self.create()
+        self.assertFalse(os.path.lexists(home / ".env"))
+        self.assertEqual(self.launches()[0]["env"]["MISTRAL_API_KEY"], VIBE_KEY)
+
+    def test_other_env_file_in_vibe_home_refused(self):
+        home = self.profile / vc.STATE_DIR_NAME / "home"
+        home.mkdir(parents=True)
+        (home / ".env").write_text("MISTRAL_API_KEY=other\n")
+        self.assert_fails(vc.VibeCLIConfigError)
+        self.assertEqual(self.launches(), [])
 
     def test_tampered_managed_files_refused_before_launch(self):
         self.create()
@@ -373,10 +408,9 @@ class TestIsolation(Base):
         self.create()
         home = self.profile / vc.STATE_DIR_NAME / "home"
         self.assertIn(f'command = "python3 -I {home / vc.HOOK_FILE}"', (home / "hooks.toml").read_text())
-        self.assertEqual(sorted(p.name for p in home.iterdir()), [".env", "config.toml", vc.HOOK_FILE, "hooks.toml"])
+        self.assertEqual(sorted(p.name for p in home.iterdir()), ["config.toml", vc.HOOK_FILE, "hooks.toml"])
         self.assertEqual((home / vc.HOOK_FILE).read_text(), vc.HOOK_SCRIPT.read_text())
         self.assertEqual(stat.S_IMODE(home.stat().st_mode), 0o700)
-        self.assertEqual(os.readlink(home / ".env"), "../credentials.env")
 
     def test_parallel_profiles_do_not_mix(self):
         from hermes_constants import reset_hermes_home_override, set_hermes_home_override
@@ -940,7 +974,8 @@ class TestRunServer(RSBase):
 class TestRunServerSafety(RSBase):
     def test_sandbox_runs_nothing_whatever_it_is_asked(self):
         marker = self.tmp / "pwned"
-        secret = self.profile / vc.STATE_DIR_NAME / vc.CREDENTIALS_FILE
+        secret = self.profile / ".env"
+        secret.write_text(f"{vc.API_KEY_ENV_VAR}={VIBE_KEY}\n")
         ws = self.tmp / "ws"
         ws.mkdir()
         (ws / "link").symlink_to(secret)

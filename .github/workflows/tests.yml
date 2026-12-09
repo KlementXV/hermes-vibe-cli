@@ -1,7 +1,7 @@
 name: tests
 
-# The plugin imports Hermes modules, so the suite runs against upstream Hermes pinned to a known-good
-# commit (Hermes Agent v0.23.6). Bump HERMES_REF when moving to a newer Hermes.
+# The plugin imports Hermes modules, so the suite runs against upstream Hermes pinned to exact commits:
+# the oldest supported release (requires_hermes in plugin.yaml) and the latest one tested.
 on:
   push:
     branches: [main]
@@ -16,23 +16,31 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  HERMES_REF: a6d60eda2aa6d0bf59189a79647ca8e35600a141
   PYTHON_VERSION: "3.14"
 
 jobs:
   unittest:
+    name: unittest (Hermes ${{ matrix.hermes }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - hermes: v0.23.6
+            ref: a6d60eda2aa6d0bf59189a79647ca8e35600a141
+          - hermes: v1.0.0
+            ref: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Check out Hermes at the pinned commit
+      - name: Check out Hermes ${{ matrix.hermes }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NousResearch/hermes-agent
-          ref: ${{ env.HERMES_REF }}
+          ref: ${{ matrix.ref }}
           path: .hermes
           persist-credentials: false
 

@@ -45,7 +45,7 @@ A different helper (new Vibe version) is refused, and every request falls back t
 ## Process isolation
 
 - **In place:**
-  - allow-listed environment, with no Hermes secret: only the keys of `credentials.env` reach Vibe;
+  - allow-listed environment, with no Hermes secret: only the Vibe key (and endpoint) reach Vibe;
   - an empty, private working directory per run;
   - Vibe homes and run folders `700`, sockets `600`;
   - a dedicated process session; stop by SIGTERM, then SIGKILL of the whole session;
@@ -74,10 +74,15 @@ A different helper (new Vibe version) is refused, and every request falls back t
 
 ## Files and credentials
 
-- **`<profile>/vibe-cli/credentials.env`**: `MISTRAL_API_KEY=<key>`. It must be a regular file owned
-  by the user, with no rights for others (group rights added by a pod `fsGroup` are tolerated).
-  The Vibe homes link to it as `.env`. Add `*vibe-cli/credentials.env*` to the profile's
-  `approvals.deny`.
+- **The Vibe key** is read through Hermes (`agent.secret_scope.get_secret("MISTRAL_VIBE_API_KEY")`,
+  which honours the active profile and fails closed on a multiplexing gateway without a profile
+  scope), in the request's own context, and passed to Vibe as `MISTRAL_API_KEY` in its environment.
+  It is never written to disk by the plugin, and Hermes' file tools refuse to read `.env` files. A
+  `.env` file in a Vibe home is refused (Vibe would load it); the link left by versions before 0.5.0
+  (`.env` → `../credentials.env`) is removed.
+- **Key or endpoint change:** each warm engine remembers a hash of the credentials it started with
+  (in memory only). A request with other credentials retires it: it finishes its requests, takes no
+  new one and stops, and a new engine starts with the current credentials.
 - **Managed files of the Vibe homes** (`config.toml`, `hooks.toml`, `hermes_hook.py`) are compared byte
   for byte before every launch; any difference is refused (`reason=config`). The hook is copied into
   the home because Hermes loads the plugin from a temporary copy whose path changes on every start.

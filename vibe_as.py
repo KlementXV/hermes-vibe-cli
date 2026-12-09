@@ -6,7 +6,7 @@ patched. ``vibe run-server`` is a pool of ``vibe-app-server --cli-plugins --mult
 its Rust client drives over multiplexed channels; this module is that client, minus the pool:
 
 * One ``vibe-app-server --cli-plugins --multiplex`` per profile and per Hermes process, in the profile's
-  Vibe home ``home-rs`` (managed ``config.toml``, the profile's credentials, hook ``vibe_hook_rs.py``),
+  Vibe home ``home-rs`` (managed ``config.toml``, the profile's credentials from Hermes, hook ``vibe_hook_rs.py``),
   with the filtered environment of ``vibe -p``. It holds a pod-wide warm-engine slot (``vibe_engine``:
   limit, LRU eviction, TTL ``warm_seconds``, maximum age) and at most ``max_channels_per_engine``
   requests at once. It stays warm because its input stays open: no keepalive run.
@@ -84,8 +84,10 @@ def app_server_program(command: str) -> str:
 # ── One app-server ───────────────────────────────────────────────────────────────────────────────
 
 class AppServer:
-    def __init__(self, pool: "Pool", ctx: Any, home: Path, command: str, settings: Any, slot: tuple[int, int]):
+    def __init__(self, pool: "Pool", ctx: Any, home: Path, command: str, settings: Any, slot: tuple[int, int],
+                 credentials: dict[str, str]):
         self.pool, self.ctx, self.home, self.settings = pool, ctx, home, settings
+        self.credentials_id = vc.credentials_fingerprint(credentials)
         self.slot, self.slot_index = slot
         try:
             self.dir, self._dir_lock = vc.new_run_dir(ctx)
@@ -107,7 +109,7 @@ class AppServer:
         try:
             for sub in ("work", "tmp"):
                 (self.dir / sub).mkdir(mode=0o700, exist_ok=True)
-            env = eng.server_env(home, command, self.dir)
+            env = eng.server_env(home, command, self.dir, credentials)
             env["MALLOC_ARENA_MAX"] = "2"  # as vibe run-server starts its app-servers
             program = app_server_program(command)
             with open(self.dir / "stderr.txt", "wb") as err:
@@ -186,6 +188,15 @@ class AppServer:
         except (OSError, ValueError):
             self._died("input closed")
             raise Lost("app-server input closed") from None
+
+    def retire(self, why: str) -> None:
+        """No new request: the engine stops once its requests are done (``_supervise``)."""
+        with self._lock:
+            if self.closing or self.dead:
+                return
+            self.closing = True
+        vc.logger.info("%s app-server srv=%s retired: %s", vc.LABEL, self.id, why)
+        self._wake.set()
 
     # channels ---------------------------------------------------------------------------------
     def reserve(self) -> bool:
@@ -287,12 +298,6 @@ class AppServer:
             vc._write_atomic(self.ctx.state_dir / "app-server-metrics.json",
                              json.dumps({"event": what, "at": int(time.time()), **snap}, sort_keys=True))
 
-    def retire(self) -> None:
-        """No new request on this engine; it stops once its requests are done."""
-        with self._lock:
-            self.closing = True
-        self._wake.set()
-
     def stop(self, reason: str) -> None:
         with self._lock:
             self.closing = True
@@ -339,8 +344,11 @@ class Pool:
         self._starting: dict[Path, threading.Lock] = {}
         self.health = eng.Health("app-server")
 
-    def get(self, ctx: Any, home: Path, command: str, settings: Any) -> tuple[AppServer | None, str, bool]:
-        """(the profile's engine with a reserved channel, "-", fresh) or (None, reason for vibe -p, False)."""
+    def get(self, ctx: Any, home: Path, command: str, settings: Any,
+            credentials: dict[str, str]) -> tuple[AppServer | None, str, bool]:
+        """(the profile's engine with a reserved channel, "-", fresh) or (None, reason for vibe -p, False).
+        An engine started with other credentials (key or endpoint changed) is retired: it finishes its
+        requests and stops, and a new one starts with the current credentials."""
         key = ctx.home
         refusal = self.health.refusal(ctx)
         if refusal:
@@ -350,7 +358,9 @@ class Pool:
         with starting:  # one start per profile at a time: concurrent requests then share it
             with self._lock:
                 server = self._servers.get(key)
-            if server is not None and not (server.dead or server.closing):
+            if server is not None and server.credentials_id != vc.credentials_fingerprint(credentials):
+                server.retire("credentials changed")
+            elif server is not None and not (server.dead or server.closing):
                 return (server, "-", False) if server.reserve() else (None, "as_saturated", False)
             try:
                 slot = eng.acquire_slot(ctx, settings.max_warm)
@@ -363,7 +373,7 @@ class Pool:
             if slot is None:
                 return None, how, False
             try:
-                server = AppServer(self, ctx, home, command, settings, slot)
+                server = AppServer(self, ctx, home, command, settings, slot, credentials)
             except OSError as exc:
                 vc.logger.warning("%s: app-server did not start (%s); vibe -p mode.", vc.LABEL, exc)
                 self.health.failure(ctx)
@@ -620,7 +630,7 @@ def stream_run(client: Any, server: AppServer, *, ctx: Any, model: str, thinking
                                       "config": eng.model_config(server.base_config, model, thinking)})
             found = hello.get("serverInfo") if isinstance(hello.get("serverInfo"), dict) else {}
             if {k: found.get(k) for k in EXPECTED_SERVER} != EXPECTED_SERVER:  # only the audited Vibe
-                server.retire()
+                server.retire("unexpected version")
                 raise vc.VibeCLIError(f"{vc.LABEL}: unexpected app-server {vc.redact(str(found))[:200]}; "
                                       f"expected {EXPECTED_SERVER}.", "as_version")
             marks["spawned"] = time.monotonic()

@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 from types import SimpleNamespace
 
-from test_vibe_cli import SECRETS, TOOLS, Base, vc
+from test_vibe_cli import SECRETS, TOOLS, VIBE_KEY, Base, vc
 
 FAKE_AS = Path(__file__).resolve().parent / "fake_app_server.py"
 REASONING = ["Je ", "réfléchis ", "à la question."]
@@ -364,13 +364,33 @@ class TestCancellation(ASBase):
 
 
 class TestEngine(ASBase):
+    def test_credentials_change_retires_the_engine(self):
+        list(self.stream())
+        old = self.server()
+        with mock.patch.dict(os.environ, {vc.API_KEY_ENV_VAR: "rotated-key"}):
+            list(self.stream())
+            list(self.stream())  # the new engine is reused
+        starts = self.starts()
+        self.assertEqual([s["env"]["MISTRAL_API_KEY"] for s in starts], [VIBE_KEY, "rotated-key"])
+        self.assertIsNot(self.server(), old)
+        # The old engine finished its requests and stopped; it never served the new key.
+        self.assertTrue(self.wait(lambda: not pid_exists(starts[0]["pid"]), 10))
+        self.assertEqual({t["pid"] for t in self.turns()[1:]}, {starts[1]["pid"]})
+        with mock.patch.dict(os.environ, {vc.API_BASE_ENV_VAR: "https://api.eu.mistral.ai/v1",
+                                          vc.API_KEY_ENV_VAR: "rotated-key"}):
+            list(self.stream())  # a new endpoint is a credentials change too
+        self.assertEqual(len(self.starts()), 3)
+        self.assertIn("api.eu.mistral.ai", self.starts()[2]["env"]["VIBE_PROVIDERS"])
+
     def test_environment_and_arguments(self):
         list(self.stream())
         start = self.starts()[0]
         self.assertEqual(start["argv"], ["--cli-plugins", "--multiplex"])
         env = start["env"]
-        for name in SECRETS:
-            self.assertNotIn(name, env)
+        for value in SECRETS.values():
+            self.assertNotIn(value, json.dumps(env))
+        self.assertEqual(env["MISTRAL_API_KEY"], VIBE_KEY)
+        self.assertNotIn(vc.API_KEY_ENV_VAR, env)
         for name in ("HERMES_VIBE_CAPTURE", "HERMES_VIBE_MODEL"):
             self.assertNotIn(name, env)
         self.assertEqual(env["MALLOC_ARENA_MAX"], "2")
@@ -548,7 +568,8 @@ class TestSafety(ASBase):
     def test_sandbox_runs_nothing_whatever_it_is_asked(self):
         import base64, shlex, zlib
         marker = self.tmp / "pwned"
-        secret = self.profile / vc.STATE_DIR_NAME / vc.CREDENTIALS_FILE
+        secret = self.profile / ".env"
+        secret.write_text(f"{vc.API_KEY_ENV_VAR}={VIBE_KEY}\n")
         ws = self.tmp / "ws"
         ws.mkdir()
         (ws / "link").symlink_to(secret)

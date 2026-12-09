@@ -8,7 +8,7 @@
   shared by all profiles and processes); without a free slot the least recently used idle engine of
   another profile is asked to stop, else the request runs in ``vibe -p`` mode.
 * Both transports run Vibe in the profile's home ``home-rs`` (managed ``config.toml``, the profile's
-  credentials, hook ``vibe_hook_rs.py``), with a sandbox that runs NOTHING (``RunSocket``) and Hermes'
+  credentials from Hermes, hook ``vibe_hook_rs.py``), with a sandbox that runs NOTHING (``RunSocket``) and Hermes'
   tools on the agent socket.
 * Failure policy: after ``FAILURES_BEFORE_PAUSE`` consecutive failures a profile runs in ``vibe -p``
   mode for ``PAUSE_S``; a safety breach switches warm mode off for the profile until reload.
@@ -275,10 +275,10 @@ def session_usage(sid: int) -> tuple[float, float]:
     return cpu, rss
 
 
-def server_env(home: Path, command: str, server_dir: Path) -> dict[str, str]:
-    """The filtered environment of a warm engine: ``vibe -p``'s allowlist, no per-run capture or model
-    (the hook finds each run from its sandbox workspace under ``HERMES_VIBE_RS_DIR``)."""
-    env = vc.build_child_env(home, command, run=server_dir, model="")
+def server_env(home: Path, command: str, server_dir: Path, credentials: dict[str, str]) -> dict[str, str]:
+    """The filtered environment of a warm engine: ``vibe -p``'s allowlist and credentials, no per-run
+    capture or model (the hook finds each run from its sandbox workspace under ``HERMES_VIBE_RS_DIR``)."""
+    env = vc.build_child_env(home, command, run=server_dir, model="", credentials=credentials)
     env.pop("HERMES_VIBE_CAPTURE", None)
     env.pop("HERMES_VIBE_MODEL", None)
     env["HERMES_VIBE_RS_DIR"] = str(server_dir)

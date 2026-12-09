@@ -135,8 +135,10 @@ class Counters:
 
 
 class RunServer:
-    def __init__(self, pool: "Pool", ctx: Any, home: Path, command: str, settings: Settings, slot: tuple[int, int]):
+    def __init__(self, pool: "Pool", ctx: Any, home: Path, command: str, settings: Settings, slot: tuple[int, int],
+                 credentials: dict[str, str]):
         self.pool, self.ctx, self.home, self.command, self.settings = pool, ctx, home, command, settings
+        self.credentials_id = vc.credentials_fingerprint(credentials)
         self.slot, self.slot_index = slot
         try:
             self.dir, self._dir_lock = vc.new_run_dir(ctx)
@@ -161,7 +163,7 @@ class RunServer:
         self._last_stats = self.started
         self.proc: subprocess.Popen[bytes] | None = None
         try:
-            env = vc.build_child_env(home, command, run=self.dir, model="")
+            env = vc.build_child_env(home, command, run=self.dir, model="", credentials=credentials)
             env.pop("HERMES_VIBE_CAPTURE", None)
             env.pop("HERMES_VIBE_MODEL", None)
             env["HERMES_VIBE_RS_DIR"] = str(self.dir)
@@ -303,6 +305,18 @@ class RunServer:
         with contextlib.suppress(Exception):
             self.request("run/stop", {"runId": rid}, timeout=10)
 
+    def retire(self, why: str) -> None:
+        """No new run: the server stops once its runs are done (``_supervise``)."""
+        with self._lock:
+            if self.closing or self.dead:
+                return
+            self.closing = True
+            pins = list(self._pins)
+        vc.logger.info("%s run-server srv=%s retired: %s", vc.LABEL, self.id, why)
+        for pin in pins:
+            pin.sock.release.set()
+        self._wake.set()
+
     # reservation ----------------------------------------------------------------------------
     def reserve(self, rid: str) -> bool:
         """For a new real run: False when this server takes no more runs."""
@@ -426,16 +440,17 @@ class RunServer:
                 idle = now - self.last_used > self.settings.warm_s
                 evicted = asked and not busy and now - self.last_used >= self.settings.evict_idle_s
                 off = not self.settings.enabled or self.settings.engine != "run-server"
-                stop = self.dead or (not busy and (idle or evicted or off
+                retired = self.closing
+                stop = self.dead or (not busy and (retired or idle or evicted or off
                                                    or now - self.started > MAX_SERVER_AGE_S
                                                    or self.pool.is_disabled(self.ctx)))
                 if stop:
                     self.closing = True
             if stop:
-                self._stop("gone" if self.dead else "idle" if idle else "evicted" if evicted
+                self._stop("gone" if self.dead else "retired" if retired else "idle" if idle else "evicted" if evicted
                            else "disabled" if off or self.pool.is_disabled(self.ctx) else "age")
                 return
-            self._rotate(now, want=not idle)
+            self._rotate(now, want=not (idle or retired))
             if now - self._last_stats >= STATS_EVERY_S:
                 self._last_stats = now
                 self.log_stats("stats")
@@ -542,7 +557,8 @@ class Pool:
         self._counters: dict[Path, dict[str, int]] = {}
         self._starting: dict[Path, threading.Lock] = {}
 
-    def get(self, ctx: Any, home: Path, command: str, settings: Settings) -> tuple[RunServer | None, str]:
+    def get(self, ctx: Any, home: Path, command: str, settings: Settings,
+            credentials: dict[str, str]) -> tuple[RunServer | None, str]:
         """The profile's server (started if needed), or None with the reason for ``vibe -p``. A live
         server is always reused; a new one needs a slot, freed if need be by evicting the least
         recently used idle engine of another profile (``evict_and_acquire``)."""
@@ -556,7 +572,9 @@ class Pool:
                 if self._paused.get(key, 0) > time.monotonic():
                     return None, "rs_paused"
                 server = self._servers.get(key)
-                if server is not None and not (server.dead or server.closing):
+                if server is not None and server.credentials_id != vc.credentials_fingerprint(credentials):
+                    server.retire("credentials changed")
+                elif server is not None and not (server.dead or server.closing):
                     return server, "-"
             slot = acquire_slot(ctx, settings.max_warm)
             how = "free"
@@ -565,7 +583,7 @@ class Pool:
                 if slot is None:
                     return None, how
             try:
-                server = RunServer(self, ctx, home, command, settings, slot)
+                server = RunServer(self, ctx, home, command, settings, slot, credentials)
             except (ServerError, RefusedError, OSError) as exc:
                 vc.logger.warning("%s: run-server did not start (%s); vibe -p mode.", vc.LABEL, exc)
                 self.failure(ctx)

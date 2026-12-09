@@ -4,8 +4,13 @@ version: 0.5.0
 description: Mistral Vibe as a Hermes model provider (warm vibe-app-server with real streaming, vibe -p fallback; Hermes tools over the agent socket, one model call per request, fail closed)
 author: KlementXV
 license: MIT
-requires_hermes: ">=0.23.4"
+requires_hermes: ">=0.23.6"
 platforms: [linux]
+requires_env:
+  - name: MISTRAL_VIBE_API_KEY
+    description: "Mistral key used by Vibe (a Vibe subscription key or an API key)"
+    url: "https://console.mistral.ai"
+    secret: true
 external_dependencies:
   - name: vibe
     check: "/opt/vibe/bin/vibe --version"

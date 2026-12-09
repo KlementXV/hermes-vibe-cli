@@ -52,7 +52,7 @@ conversation). `run_id` is the name of the run folder.
 
 | `reason` | Meaning | What Hermes does |
 |---|---|---|
-| `config` | credentials, managed files, profile, token budget | no retry, switch to `fallback_providers` |
+| `config` | missing or invalid key or endpoint, managed files, profile, token budget | no retry, switch to `fallback_providers` |
 | `socket`, `no_export`, `protocol`, `model_mismatch`, `thinking_mismatch` | Vibe broke the contract | no retry, switch to `fallback_providers` |
 | `cancelled` | the user cancelled | no retry, no switch |
 | `as_lost`, `rs_lost` | warm engine died or hung after the `pre_llm` hook: the request may have reached the model | no retry, no switch (no double generation) |
@@ -71,10 +71,24 @@ then `Fallback to <provider>/<model>`) and in Hermes' `state.db` (`sessions.bill
 | `model.default` | (required) | Vibe alias (`zai-glm-5-3`, `mistral-large-4-0`, …). Vibe's own default model is never used. |
 | `reasoning_effort` | `high` | `none`→`off`, `low`, `medium`, `high`, `xhigh`, `max`/`ultra`→`max`; the closest level at or below among the model's levels (read from each run and kept in `<profile>/vibe-cli/thinking-levels.json`). |
 | Hermes timeout | 900 s | Becomes Vibe's time limit (capped at 1 h); SIGTERM at limit + 45 s, SIGKILL by + 75 s. |
+| `MISTRAL_VIBE_API_KEY` | (required) | The Mistral key Vibe uses, read with `get_secret` and passed to Vibe as `MISTRAL_API_KEY`. |
+| `MISTRAL_VIBE_API_BASE` | absent | Mistral endpoint, `https://<host>.mistral.ai/v1` only (for the EU: `https://api.eu.mistral.ai/v1`); passed to Vibe as `VIBE_PROVIDERS`. |
 | `HERMES_VIBE_CLI_MAX_TOKENS` | 1,200,000 | Token cap of one run (positive integer). |
 | `HERMES_VIBE_CLI_COMMAND` | `/opt/vibe/bin/vibe` | Vibe binary; `vibe-app-server` is looked up next to it. |
 | `<profile>/vibe-cli/run-server.json` | absent (`vibe -p`) | `{"enabled": true, "engine": "app-server", "warm_seconds": 600}`. `engine`: `app-server` or `run-server` (the default when the key is missing). `warm_seconds`: 60 to 3600. Read again every 10 s: removing it stops the engine. An invalid file means `vibe -p`, with a warning. |
 | `<Hermes root>/vibe-cli/warm-engines.json` | `max_warm_engines` 3, `evict_after_idle_seconds` 60, `max_channels_per_engine` 8 | For every profile and process sharing the Hermes root: maximum warm engines (0 to 32), idle time before an engine can be evicted for another profile (0 to 3600 s), concurrent requests per app-server (1 to 16). For the default profile, `<Hermes root>/vibe-cli/run-server.json` is its own activation file, not this one. |
+
+## Upgrading from 0.4
+
+0.5.0 reads the Vibe key through Hermes instead of `<profile>/vibe-cli/credentials.env`:
+
+1. Put the key in the profile's Hermes secrets as `MISTRAL_VIBE_API_KEY` (`hermes plugins config
+   vibe-cli`, or the profile's `.env`). If `credentials.env` held a `VIBE_PROVIDERS` line for the EU
+   endpoint, set `MISTRAL_VIBE_API_BASE=https://api.eu.mistral.ai/v1` instead.
+2. Update the plugin files. On its first request, the plugin removes the `.env` links that 0.4 created
+   in the Vibe homes; warm engines started by 0.4 keep running until they stop.
+3. Check a request (`status=ok` in the log), then delete `<profile>/vibe-cli/credentials.env` and the
+   `*vibe-cli/credentials.env*` deny pattern if you had added one.
 
 ## Updating the plugin
 
@@ -111,7 +125,7 @@ HERMES_HOME=$(mktemp -d) PYTHONPATH=/path/to/hermes-agent \
   /path/to/hermes-agent/.venv/bin/python -m unittest discover -s tests
 ```
 
-The CI workflow does exactly this against upstream Hermes pinned in `HERMES_REF`.
+The CI workflow does exactly this against upstream Hermes v0.23.6 and v1.0.0, pinned by commit.
 
 ## Upgrading Vibe
 
