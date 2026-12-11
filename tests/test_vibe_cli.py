@@ -956,7 +956,10 @@ class TestRunServer(RSBase):
         runs = self.profile / vc.STATE_DIR_NAME / "runs"
         self.assertTrue(self.wait(lambda: list(runs.iterdir()) == [], 10))
         self.assertTrue(self.store_really_empty())  # keepalive sessions included
-        self.assertEqual(self.rs.warm_engines(vc.resolve_profile_context()), 0)
+        # The slot is released, then the stop metrics written, just after the server leaves the pool.
+        self.assertTrue(self.wait(lambda: self.rs.warm_engines(vc.resolve_profile_context()) == 0, 10))
+        metrics_file = self.profile / vc.STATE_DIR_NAME / "run-server-metrics.json"
+        self.assertTrue(self.wait(lambda: metrics_file.exists() and "stop reason" in metrics_file.read_text(), 10))
         metrics = json.loads((self.profile / vc.STATE_DIR_NAME / "run-server-metrics.json").read_text())
         self.assertTrue(metrics["event"].startswith("stop reason=idle"))
         for key in ("runs", "reuses", "cold", "pins_started", "pins_active", "pin_failures", "cpu_s", "rss_mib",

@@ -425,7 +425,10 @@ class TestEngine(ASBase):
         self.assertTrue(self.wait(lambda: self.server() is None, 10))
         runs = self.profile / vc.STATE_DIR_NAME / "runs"
         self.assertTrue(self.wait(lambda: list(runs.iterdir()) == [], 10))
-        self.assertEqual(self.eng.warm_engines(vc.resolve_profile_context()), 0)
+        # The slot is released, then the stop metrics written, just after the server leaves the pool.
+        self.assertTrue(self.wait(lambda: self.eng.warm_engines(vc.resolve_profile_context()) == 0, 10))
+        metrics_file = self.profile / vc.STATE_DIR_NAME / "app-server-metrics.json"
+        self.assertTrue(self.wait(lambda: metrics_file.exists() and "stop reason" in metrics_file.read_text(), 10))
         metrics = json.loads((self.profile / vc.STATE_DIR_NAME / "app-server-metrics.json").read_text())
         self.assertTrue(metrics["event"].startswith("stop reason=idle"))
         # The engine is reaped by whichever thread ran _died() first, a moment after `dead` is set.
