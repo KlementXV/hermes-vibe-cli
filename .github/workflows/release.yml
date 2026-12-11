@@ -71,7 +71,8 @@ jobs:
             echo "version: \"$VERSION\""
             echo '```'
             echo
-            echo "Tested against Hermes v0.23.6 and v1.0.0. Installation and upgrade notes: [README](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md) and [docs/operations.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/operations.md)."
+            echo "Tested on Python 3.11 and 3.14, against Hermes v0.23.6 and v1.0.0. Installation and upgrade"
+            echo "notes: README.md and docs/operations.md at this tag."
           } > notes.md
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "vibe-cli $VERSION" \
             --notes-file notes.md --generate-notes --prerelease="$prerelease"
