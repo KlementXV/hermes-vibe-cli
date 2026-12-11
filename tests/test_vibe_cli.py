@@ -403,6 +403,35 @@ class TestProcess(Base):
         self.assert_clean()
 
 
+class TestCleanup(Base):
+    def _read_only_tree(self) -> Path:
+        top = self.tmp / "tree"
+        (top / "a" / "b").mkdir(parents=True)
+        (top / "a" / "b" / "f.txt").write_text("x")
+        for d in (top / "a" / "b", top / "a"):
+            d.chmod(0o500)  # as Vibe stores its plugin packages
+        return top
+
+    def test_remove_entry_on_both_rmtree_apis(self):
+        # Python 3.12 renamed rmtree's callback (onexc); 3.11 only has onerror. The 3.11 path (forced)
+        # and the running interpreter's own path must both remove a read-only tree.
+        for version in ((3, 11, 0), tuple(sys.version_info)):
+            top = self._read_only_tree()
+            with mock.patch.object(vc.sys, "version_info", version), vc._open_dir(top.parent) as fd:
+                vc._remove_entry(fd, top.name, top.parent)
+            self.assertFalse(top.exists(), version)
+
+    def test_cleanup_failure_never_fails_a_finished_request(self):
+        with mock.patch.object(vc, "remove_sessions", side_effect=TypeError("unexpected")):
+            result = self.create()
+        self.assertTrue(result.choices[0].message.content.startswith("OK"))
+        with mock.patch.object(vc, "_rmtree", side_effect=TypeError("unexpected")):
+            top = self._read_only_tree()
+            with vc._open_dir(top.parent) as fd:
+                vc._remove_entry(fd, top.name, top.parent)  # logged, not raised
+        self.create()  # the next request's sweep still works
+
+
 class TestIsolation(Base):
     def test_one_private_home_per_profile(self):
         self.create()

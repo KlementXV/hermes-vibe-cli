@@ -391,6 +391,15 @@ def _open_dir(base: Path, *parts: str):
         os.close(fd)
 
 
+def _rmtree(name: str, dir_fd: int, failed: Any) -> None:
+    """``shutil.rmtree`` through ``dir_fd``, every error passed to ``failed(function, path, exc)``. Python
+    3.12 renamed the callback (``onexc``, the exception); 3.11 only has ``onerror`` (an exc_info tuple)."""
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(name, dir_fd=dir_fd, onexc=failed)
+    else:
+        shutil.rmtree(name, dir_fd=dir_fd, onerror=lambda function, path, info: failed(function, path, info[1]))
+
+
 def _remove_entry(dir_fd: int, name: str, where: Path) -> None:
     """Delete the directory ``name`` of ``dir_fd``. Anything else (a symlink, a file) stays.
     Vibe stores its plugin packages read-only: when a first pass fails, every directory of the tree
@@ -408,7 +417,10 @@ def _remove_entry(dir_fd: int, name: str, where: Path) -> None:
         if not isinstance(exc, FileNotFoundError):  # a concurrent sweep may remove the same entry
             errors.append(exc)
 
-    shutil.rmtree(name, dir_fd=dir_fd, onexc=failed)
+    try:
+        _rmtree(name, dir_fd, failed)
+    except Exception as exc:  # cleanup is best effort: the sweep of the next request retries
+        errors.append(exc)
     if not errors:
         return
     errors.clear()
@@ -416,7 +428,10 @@ def _remove_entry(dir_fd: int, name: str, where: Path) -> None:
         for _top, _dirs, _files, fd in os.fwalk(name, dir_fd=dir_fd, follow_symlinks=False):
             with contextlib.suppress(OSError):
                 os.fchmod(fd, 0o700)
-    shutil.rmtree(name, dir_fd=dir_fd, onexc=failed)
+    try:
+        _rmtree(name, dir_fd, failed)
+    except Exception as exc:
+        errors.append(exc)
     if errors:
         logger.warning("%s: could not remove all of %s: %s", LABEL, where / name, type(errors[0]).__name__)
 
@@ -1425,6 +1440,8 @@ class VibeCLIClient:
             try:
                 remove_sessions(ctx.state_dir / SESSIONS_DIR_NAME, run_session_ids(run, export))
                 shutil.rmtree(run, ignore_errors=True)
+            except Exception as exc:  # never fails a finished request; the next request's sweep retries
+                logger.warning("%s: cleanup of run %s failed: %s", LABEL, run.name, type(exc).__name__)
             finally:
                 os.close(lock)
 

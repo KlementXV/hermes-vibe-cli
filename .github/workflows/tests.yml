@@ -69,3 +69,42 @@ jobs:
           export HERMES_HOME="$RUNNER_TEMP/hermes-home"
           mkdir -p "$HERMES_HOME"
           PYTHONPATH="$GITHUB_WORKSPACE/.hermes" .hermes/.venv/bin/python -m unittest discover -s tests -v
+
+  # Hermes accepts Python 3.11 (requires-python), but its lockfile only resolves 3.14, so this job
+  # installs, on 3.11, just the Hermes dependencies the suite imports. It catches 3.12+ APIs in
+  # the plugin (rmtree's onexc was one).
+  unittest-py311:
+    name: unittest (Python 3.11, Hermes v0.23.6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Check out Hermes v0.23.6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: a6d60eda2aa6d0bf59189a79647ca8e35600a141
+          path: .hermes
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.11"
+
+      - name: Install the Hermes dependencies the suite imports
+        run: |
+          uv venv --python 3.11 .venv311
+          uv pip install --python .venv311/bin/python \
+            certifi==2026.11.20 fire==0.7.1 httpx==0.29.0 jinja2==3.1.6 openai==3.66.0 psutil==7.2.2 \
+            pydantic==2.14.4 python-dotenv==1.2.4 pyyaml==6.0.4 requests==2.34.2 rich==15.0.0 \
+            tomli-w==1.2.0 truststore==0.10.5
+
+      - name: Run the test suite
+        run: |
+          export HERMES_HOME="$RUNNER_TEMP/hermes-home"
+          mkdir -p "$HERMES_HOME"
+          PYTHONPATH="$GITHUB_WORKSPACE/.hermes" .venv311/bin/python -m unittest discover -s tests -v

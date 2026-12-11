@@ -1,6 +1,6 @@
 name: vibe-cli
 kind: model-provider
-version: 0.5.0
+version: 0.5.1
 description: Mistral Vibe as a Hermes model provider (warm vibe-app-server with real streaming, vibe -p fallback; Hermes tools over the agent socket, one model call per request, fail closed)
 author: KlementXV
 license: MIT
