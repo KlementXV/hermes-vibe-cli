@@ -46,6 +46,10 @@ class VibeCLIProfile(ProviderProfile):
     def fetch_models(self, **kwargs):
         return None
 
+    def fetch_account_usage(self, *, base_url=None, api_key=None):
+        # Both arguments are this provider's placeholders: the key and endpoint come from the profile's secrets.
+        return _impl._usage.fetch(self.name)
+
 
 profile = VibeCLIProfile(
     name=_impl.PROVIDER_NAME,

@@ -80,6 +80,9 @@ A different helper (new Vibe version) is refused, and every request falls back t
   It is never written to disk by the plugin, and Hermes' file tools refuse to read `.env` files. A
   `.env` file in a Vibe home is refused (Vibe would load it); the link left by versions before 0.5.0
   (`.env` → `../credentials.env`) is removed.
+- **Plan usage (`/usage`):** the plugin itself sends the key in two `GET` requests, to the endpoint Vibe
+  uses (`https://<host>.mistral.ai/v1` only). Redirects are not followed, and neither the key nor the
+  API's error text is shown or logged.
 - **Key or endpoint change:** each warm engine remembers a hash of the credentials it started with
   (in memory only). A request with other credentials retires it: it finishes its requests, takes no
   new one and stops, and a new engine starts with the current credentials.

@@ -291,9 +291,9 @@ What the plugin does on your machine, before you install it:
   `warm_seconds` (10 min by default) without requests.
 - **Network.** Vibe sends the conversation, the declared Hermes tool schemas and the tool results to
   the Mistral API (`api.mistral.ai`, or `api.eu.mistral.ai` with `MISTRAL_VIBE_API_BASE`). The plugin
-  itself makes no network call.
+  itself only reads the plan usage from that same API, when Hermes asks for it ([Plan usage](#plan-usage)).
 - **Credentials.** It reads one secret, `MISTRAL_VIBE_API_KEY`, through Hermes (`get_secret`), and
-  passes it to the Vibe process only. It reads no credential file.
+  passes it to the Vibe process and, for the plan usage, to the Mistral API only. It reads no credential file.
 - **Files.** It writes under `<profile>/vibe-cli/` only: two Vibe homes with managed configuration
   files, per-request run folders and Vibe session logs (deleted after each request), small state files
   (reasoning levels, metrics) and, for warm engines, lock files under `$HERMES_HOME/vibe-cli/`.
@@ -314,6 +314,26 @@ What the plugin does on your machine, before you install it:
 | `MISTRAL_VIBE_API_BASE` | absent (global endpoint) | Mistral API endpoint ([EU endpoint](#eu-endpoint)). |
 
 Full reference, updates, rollback and Vibe upgrades: [docs/operations.md](docs/operations.md).
+
+## Plan usage
+
+`/usage` shows the monthly Vibe Code allowance of the profile's key:
+
+```
+Mistral Vibe plan
+Provider: vibe-cli (Pro)
+Vibe Code (monthly): 76% remaining (24% used) • resets in 18d 7h (…)
+Spent: 61.82 of 255.00 EUR
+Pay-as-you-go: off (Vibe Code pauses at 100%)
+```
+
+The plugin reads `billing/budget` and `billing/subscription` on the configured Mistral endpoint, like
+Vibe's own usage gauge. It makes no model call and does not start Vibe.
+
+- The allowance is the **organization's**: profiles whose keys belong to the same one show the same numbers.
+- `/usage` gives the reason when there is nothing to show: a key without a Vibe plan, a member who may
+  not see the organization's usage (403), or an endpoint without billing. `api.eu.mistral.ai` is one
+  (404 on 2026-12-13); the plugin does not query the global endpoint in its place.
 
 ## Observability
 
@@ -344,7 +364,7 @@ Full table: [docs/operations.md](docs/operations.md#error-classes).
 
 ## Tests
 
-159 tests (95 in `test_vibe_cli.py`, 64 in `test_app_server.py`) run without network, against a fake
+170 tests (97 in `test_vibe_cli.py`, 64 in `test_app_server.py`, 9 in `test_usage.py`) run without network, against a fake
 `vibe`, a fake run-server and a fake app-server that follow the documented protocols. They import
 Hermes modules, so they run with the Python environment of a Hermes checkout:
 
@@ -368,6 +388,7 @@ against upstream Hermes v0.23.6 and v1.0.0 (pinned by commit), with the dependen
 | `vibe_as.py` | App-server engine: multiplexed protocol client, streaming, fallback. |
 | `vibe_engine.py` | Warm-engine base: settings, shared slots, LRU eviction, pauses, sandbox. |
 | `vibe_rs.py` | Run-server engine (rollback only). |
+| `vibe_usage.py` | Plan usage for `/usage`. |
 | `vibe_hook.py`, `vibe_hook_rs.py` | Vibe hooks (standard library only), for the `vibe -p` home and the warm home. |
 | `plugin.yaml` | Hermes manifest. |
 | `tests/` | Tests, fake Vibe, fake run-server, fake app-server, reference copy of the Vibe helper bootstrap. |

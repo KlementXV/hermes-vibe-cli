@@ -1588,5 +1588,6 @@ def _load_sibling(suffix: str, file: str, *deps: Any):
 _eng = _load_sibling("_engine", "vibe_engine.py")
 _as = _load_sibling("_app_server", "vibe_as.py", _eng)
 _rs = _load_sibling("_run_server", "vibe_rs.py", _eng)  # rollback only
+_usage = _load_sibling("_usage", "vibe_usage.py")
 atexit.register(_as.POOL.shutdown)
 atexit.register(_rs.POOL.shutdown)
