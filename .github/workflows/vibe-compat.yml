@@ -1,0 +1,97 @@
+name: vibe-compat
+
+# Does the plugin still work with the latest Mistral Vibe? Every night: install the real release and run
+# tests/contract against a local fake Mistral API (no key, no cost). A failure opens one issue per version.
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      vibe:
+        description: Vibe version to test (empty = the latest release)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vibe-compat-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      vibe: ${{ steps.version.outputs.vibe }}
+    steps:
+      - name: Choose the Vibe version
+        id: version
+        env:
+          WANTED: ${{ inputs.vibe }}
+        run: |
+          version=$WANTED
+          if [ -z "$version" ]; then
+            version=$(curl -fsS --retry 3 https://pypi.org/pypi/mistral-vibe/json | jq -r .info.version)
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::unexpected version"; exit 1; }
+          echo "vibe=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out Hermes v1.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
+          path: .hermes
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+
+      - name: Install Hermes dependencies (lockfile)
+        working-directory: .hermes
+        run: uv sync --frozen --no-dev --python 3.14
+
+      - name: Install Vibe
+        env:
+          VIBE: ${{ steps.version.outputs.vibe }}
+        run: |
+          export UV_TOOL_DIR="$RUNNER_TEMP/vibe/tools" UV_TOOL_BIN_DIR="$RUNNER_TEMP/vibe/bin"
+          uv tool install --python 3.13 "mistral-vibe==$VIBE"
+          "$RUNNER_TEMP/vibe/bin/vibe" --version
+
+      - name: Contract tests
+        run: |
+          export HERMES_HOME="$RUNNER_TEMP/hermes-home" VIBE_CONTRACT_BIN="$RUNNER_TEMP/vibe/bin/vibe"
+          mkdir -p "$HERMES_HOME"
+          PYTHONPATH="$GITHUB_WORKSPACE/.hermes" .hermes/.venv/bin/python -m unittest discover -s tests/contract -v
+
+  # Apart from the job above, which runs third-party code: only this one can write, and it checks nothing out.
+  report:
+    needs: contract
+    if: failure() && github.event_name == 'schedule' && needs.contract.outputs.vibe != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VIBE: ${{ needs.contract.outputs.vibe }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Vibe $VIBE: contract tests fail"
+          known=$(gh issue list --state all --limit 200 --json title --jq '.[].title')
+          if grep -Fxq "$title" <<< "$known"; then echo "already reported"; exit 0; fi
+          gh issue create --title "$title" --body "The nightly contract tests failed with Mistral Vibe $VIBE. Run: $RUN_URL
+
+          Stay on the Vibe version you have. What to do: docs/operations.md, section Upgrading Vibe."

@@ -1,4 +1,4 @@
-"""Hermes model provider ``vibe-cli``: Mistral Vibe 3.2.1 in programmatic mode (``vibe -p``).
+"""Hermes model provider ``vibe-cli``: Mistral Vibe (3.x, from 3.2.1) in programmatic mode (``vibe -p``).
 
 Documented Vibe interfaces only (docs/programmatic-mode.md, hooks); Vibe is not patched. Per request:
 

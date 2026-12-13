@@ -4,7 +4,7 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A model provider for [Hermes Agent](https://github.com/NousResearch/hermes-agent) that sends a
-profile's model calls through **Mistral Vibe** 3.2.1, with **real streaming** of the reasoning and
+profile's model calls through **Mistral Vibe** (3.2.1 or a later 3.x), with **real streaming** of the reasoning and
 the answer.
 
 Hermes keeps control of everything: the agent loop, tools and approvals. Vibe makes exactly **one
@@ -98,7 +98,7 @@ never replayed.
 ### 1. Install Vibe
 
 Install Vibe in its own environment, next to Hermes, at the exact version the plugin expects. The
-warm engines check for `vibe-app-server` 3.2.1 and fall back to `vibe -p` otherwise. For example, in
+warm engines check for `vibe-app-server` (3.2.1 or a later 3.x) and fall back to `vibe -p` otherwise. For example, in
 a Hermes image:
 
 ```dockerfile
@@ -384,9 +384,9 @@ against upstream Hermes v0.23.6 and v1.0.0 (pinned by commit), with the dependen
   `search_tool_functions`). The plugin blocks it (`native_tool`) and runs nothing, but the request
   fails and Hermes retries.
 - **Text only:** images are replaced by a note; route vision to another provider.
-- **Pinned to Vibe 3.2.1:** a new version needs the sandbox helper and the app-server protocol to be
-  audited again ([docs/operations.md](docs/operations.md#upgrading-vibe)). With a different helper,
-  warm engines fall back to `vibe -p`.
+- **Vibe 3.2.1 and later 3.x only:** other versions are refused. Contract tests check each release
+  ([docs/operations.md](docs/operations.md#upgrading-vibe)); if the sandbox helper changes, warm engines
+  fall back to `vibe -p`.
 
 ## License
 
