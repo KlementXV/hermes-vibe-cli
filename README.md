@@ -344,7 +344,7 @@ Full table: [docs/operations.md](docs/operations.md#error-classes).
 
 ## Tests
 
-159 tests (95 in `test_vibe_cli.py`, 64 in `test_app_server.py`) run without network, against a fake
+164 tests (100 in `test_vibe_cli.py`, 64 in `test_app_server.py`) run without network, against a fake
 `vibe`, a fake run-server and a fake app-server that follow the documented protocols. They import
 Hermes modules, so they run with the Python environment of a Hermes checkout:
 
