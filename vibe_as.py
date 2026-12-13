@@ -50,7 +50,7 @@ eng: Any = None  # vibe_engine, set by setup()
 APP_SERVER_ENV_VAR = "HERMES_VIBE_APP_SERVER"  # the engine's program (tests); default: next to ``vibe``
 APP_SERVER_NAME = "vibe-app-server"
 APP_SERVER_ARGS = ("--cli-plugins", "--multiplex")  # as ``vibe run-server`` starts its app-servers
-EXPECTED_SERVER = {"name": "vibe-app-server", "version": "3.2.1"}
+SERVER_NAME = "vibe-app-server"
 INIT_TIMEOUT_S = 90.0  # first channel of a cold engine: ~2 s boot
 RPC_TIMEOUT_S = 60.0
 INTERRUPT_WAIT_S = 15.0
@@ -629,10 +629,11 @@ def stream_run(client: Any, server: AppServer, *, ctx: Any, model: str, thinking
                                open_={"runId": rid, "agentSocket": str(path / "s"),
                                       "config": eng.model_config(server.base_config, model, thinking)})
             found = hello.get("serverInfo") if isinstance(hello.get("serverInfo"), dict) else {}
-            if {k: found.get(k) for k in EXPECTED_SERVER} != EXPECTED_SERVER:  # only the audited Vibe
+            problem = vc.vibe_version_error(found.get("version")) if found.get("name") == SERVER_NAME \
+                else f"unexpected app-server {vc.redact(str(found))[:200]}"
+            if problem:
                 server.retire("unexpected version")
-                raise vc.VibeCLIError(f"{vc.LABEL}: unexpected app-server {vc.redact(str(found))[:200]}; "
-                                      f"expected {EXPECTED_SERVER}.", "as_version")
+                raise vc.VibeCLIError(f"{vc.LABEL}: {problem}.", "as_version")
             marks["spawned"] = time.monotonic()
             warm = marks["spawned"] - marks["prepared"] < WARM_INIT_S
             warm = warm and not info.get("fresh")
