@@ -46,7 +46,7 @@ SHARED = ("CONFIG_FILE", "GLOBAL_FILE", "HOME_NAME", "HOOK_SCRIPT", "DEFAULT_WAR
           "slot_states", "evict_and_acquire", "eviction_requested", "kill_session", "session_usage",
           "classify_sandbox_command", "RunSocket", "model_config", "sweep_prompt_files")
 
-EXPECTED_SERVER = {"name": "vibe-run-server", "version": "3.2.1"}
+SERVER_NAME = "vibe-run-server"
 PIN_HOLD_MAX_S = 50.0  # Vibe waits 60 s for the handshake
 PIN_ROTATE_S = 35.0  # age of the current pin when the next one starts
 PIN_ATTACH_S = 10.0  # a pin not attached by then counts as a failed rotation
@@ -176,8 +176,10 @@ class RunServer:
                                                "clientInfo": {"name": "hermes-vibe-cli", "version": "1"}})
             server = info.get("serverInfo") if isinstance(info, dict) else None
             if info.get("protocolVersion") != 1 or not isinstance(server, dict) or \
-                    {k: server.get(k) for k in EXPECTED_SERVER} != EXPECTED_SERVER:
+                    server.get("name") != SERVER_NAME:
                 raise ServerError(f"unexpected run-server {server!r}")
+            if problem := vc.vibe_version_error(server.get("version")):
+                raise ServerError(problem)
         except BaseException:
             self._stop("start failed")
             raise

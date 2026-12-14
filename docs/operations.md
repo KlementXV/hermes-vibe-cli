@@ -144,7 +144,31 @@ Actions tab (**release → Run workflow**).
 
 ## Upgrading Vibe
 
-The plugin targets Vibe 3.2.1. For a new version:
+The plugin runs Vibe 3.2.1 and later 3.x releases. Beyond that number, what it relies on is checked on every
+run and fails closed (protocol versions, the sandbox helper's fingerprint, strict hooks, no native tool).
+An accepted version missing from `TESTED_VIBE` (`vibe_cli.py`) logs one warning per process. Versions
+before 3.2.1, 4.x, pre-releases and the ones listed in `BROKEN_VIBE` are refused before the model is
+called (`reason=config`).
+
+**Contract tests** (`tests/contract`) run the plugin with a real Vibe against a local fake Mistral API: text,
+tool calls, streaming, Stop, warm engine, native tools that must never run (also with the `never` list
+emptied, as a tool added by a new release would be), nothing left on disk, no unknown request. They
+need no key:
+
+```sh
+V=3.2.3; UV_TOOL_DIR=/tmp/vibe-$V/tools UV_TOOL_BIN_DIR=/tmp/vibe-$V/bin uv tool install mistral-vibe==$V
+VIBE_CONTRACT_BIN=/tmp/vibe-$V/bin/vibe HERMES_HOME=$(mktemp -d) PYTHONPATH=/path/to/hermes-agent \
+  /path/to/hermes-agent/.venv/bin/python -m unittest discover -s tests/contract -v
+```
+
+The [`vibe-compat`](../.github/workflows/vibe-compat.yml) workflow runs them every night on the latest Vibe
+release and opens an issue when they fail. When they pass, install that version when you want to, and
+add it to `TESTED_VIBE` with the next plugin release.
+
+They do not cover the real API (model catalogue, billing, prompt cache, latency): after changing the
+installed Vibe, send one real request with a tool.
+
+When the contract tests fail:
 
 1. **Read Vibe's changes** on what the plugin relies on:
    - `docs/programmatic-mode.md`: `-p`, `--agent-socket` (experimental) and its protocol
@@ -152,9 +176,9 @@ The plugin targets Vibe 3.2.1. For a new version:
    - `docs/reference/app-server-protocol.md`: the multiplexed channel and the session/turn methods;
    - the hooks (`pre_llm`, `post_llm`, `pre_tool`, `strict`);
    - the keys of the managed `config.toml`, and `VIBE_SESSION_LOGGING__*`.
-2. **Run the plugin's tests**: they check the contract against the fake `vibe` and app-server.
+2. **Run both test suites**, then fix the plugin, or list the version in `BROKEN_VIBE`.
 3. **Audit the sandbox helper**: record every sandbox request of a real warm run (with a sandbox that
-   runs nothing), then update `HELPER_BOOTSTRAP_SHA256`, `PROJECT_SCAN` and `EXPECTED_SERVER`. With a
+   runs nothing), then update `HELPER_BOOTSTRAP_SHA256` and `PROJECT_SCAN`. With a
    different helper, the skills scan is refused and every request falls back to `vibe -p`
    (`fallback=socket`).
 4. **Real checks** with a profile that has credentials:
