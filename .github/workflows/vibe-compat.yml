@@ -1,10 +1,9 @@
 name: vibe-compat
 
-# Does the plugin still work with the latest Mistral Vibe? Every night: install the real release and run
+# Does the plugin still work with the latest Mistral Vibe? Install the real release and run
 # tests/contract against a local fake Mistral API (no key, no cost). A failure opens one issue per version.
+# An external cron starts it every night (workflow_dispatch): GitHub's own schedule can run hours late.
 on:
-  schedule:
-    - cron: "23 3 * * *"
   pull_request:
   workflow_dispatch:
     inputs:
@@ -76,7 +75,7 @@ jobs:
   # Apart from the job above, which runs third-party code: only this one can write, and it checks nothing out.
   report:
     needs: contract
-    if: failure() && github.event_name == 'schedule' && needs.contract.outputs.vibe != ''
+    if: failure() && github.event_name == 'workflow_dispatch' && needs.contract.outputs.vibe != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -92,6 +91,6 @@ jobs:
           title="Vibe $VIBE: contract tests fail"
           known=$(gh issue list --state all --limit 200 --json title --jq '.[].title')
           if grep -Fxq "$title" <<< "$known"; then echo "already reported"; exit 0; fi
-          gh issue create --title "$title" --body "The nightly contract tests failed with Mistral Vibe $VIBE. Run: $RUN_URL
+          gh issue create --title "$title" --body "The contract tests failed with Mistral Vibe $VIBE. Run: $RUN_URL
 
           Stay on the Vibe version you have. What to do: docs/operations.md, section Upgrading Vibe."

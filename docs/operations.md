@@ -156,13 +156,14 @@ emptied, as a tool added by a new release would be), nothing left on disk, no un
 need no key:
 
 ```sh
-V=3.2.3; UV_TOOL_DIR=/tmp/vibe-$V/tools UV_TOOL_BIN_DIR=/tmp/vibe-$V/bin uv tool install mistral-vibe==$V
+V=3.2.4; UV_TOOL_DIR=/tmp/vibe-$V/tools UV_TOOL_BIN_DIR=/tmp/vibe-$V/bin uv tool install mistral-vibe==$V
 VIBE_CONTRACT_BIN=/tmp/vibe-$V/bin/vibe HERMES_HOME=$(mktemp -d) PYTHONPATH=/path/to/hermes-agent \
   /path/to/hermes-agent/.venv/bin/python -m unittest discover -s tests/contract -v
 ```
 
-The [`vibe-compat`](../.github/workflows/vibe-compat.yml) workflow runs them every night on the latest Vibe
-release and opens an issue when they fail. When they pass, install that version when you want to, and
+The [`vibe-compat`](../.github/workflows/vibe-compat.yml) workflow runs them on the latest Vibe release,
+on every pull request and on demand, and opens an issue when a run started on demand fails. An external cron
+starts it every night, as GitHub's own `schedule` can run hours late. When they pass, install that version when you want to, and
 add it to `TESTED_VIBE` with the next plugin release.
 
 They do not cover the real API (model catalogue, billing, prompt cache, latency): after changing the

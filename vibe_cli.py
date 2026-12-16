@@ -89,7 +89,7 @@ HOOK_SCRIPT = Path(__file__).with_name("vibe_hook.py")
 # work; what the plugin relies on is checked on every run (protocol versions, the helper's fingerprint, strict
 # hooks, no native tool) and fails closed. tests/contract runs these checks against each real Vibe release.
 MIN_VIBE = (3, 2, 1)
-TESTED_VIBE = ("3.2.1", "3.2.2", "3.2.3")  # passed tests/contract; another accepted version logs one warning
+TESTED_VIBE = ("3.2.1", "3.2.2", "3.2.3", "3.2.4")  # passed tests/contract; another accepted version logs one warning
 BROKEN_VIBE: dict[str, str] = {}  # version: why it is refused
 _VIBE_VERSION = re.compile(r"(\d{1,6})\.(\d{1,6})\.(\d{1,6})")
 _noted_versions: set[str] = set()

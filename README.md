@@ -97,12 +97,12 @@ never replayed.
 
 ### 1. Install Vibe
 
-Install Vibe in its own environment, next to Hermes, at the exact version the plugin expects. The
+Install Vibe in its own environment, next to Hermes: 3.2.1 or a later 3.x (tested up to 3.2.4). The
 warm engines check for `vibe-app-server` (3.2.1 or a later 3.x) and fall back to `vibe -p` otherwise. For example, in
 a Hermes image:
 
 ```dockerfile
-ARG MISTRAL_VIBE=3.2.1
+ARG MISTRAL_VIBE=3.2.4
 RUN UV_TOOL_DIR=/opt/vibe/tools UV_TOOL_BIN_DIR=/opt/vibe/bin UV_PYTHON_DOWNLOADS=never \
     uv tool install --no-cache --compile-bytecode --python /usr/bin/python3.13 "mistral-vibe==${MISTRAL_VIBE}" \
  && chmod -R a+rX,go-w /opt/vibe
