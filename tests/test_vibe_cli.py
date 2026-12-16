@@ -367,6 +367,34 @@ class TestFailClosed(Base):
                 self.create()
 
 
+class TestVibeVersion(Base):
+    def test_accepted_versions(self):
+        with mock.patch.object(vc, "_noted_versions", set()):
+            with self.assertNoLogs(vc.logger, "WARNING"):
+                for version in vc.TESTED_VIBE:
+                    self.assertIsNone(vc.vibe_version_error(version))
+            with self.assertLogs(vc.logger, "WARNING") as logs:
+                for _ in range(3):
+                    self.assertIsNone(vc.vibe_version_error("3.99.0"))
+            self.assertEqual(len(logs.output), 1)
+            self.assertIn("3.99.0 was not tested", logs.output[0])
+
+    def test_refused_versions(self):
+        for version in ("3.2.0", "2.26.1", "4.0.0", "3.3.0rc1", "3.3", "", None, 3, ["3.2.1"], "3.2.1\n"):
+            with self.subTest(version):
+                self.assertIn("expected 3.2.1 or a later 3.x", vc.vibe_version_error(version))
+        with mock.patch.object(vc, "BROKEN_VIBE", {"3.9.9": "no streaming"}):
+            self.assertIn("no streaming", vc.vibe_version_error("3.9.9"))
+
+    def test_vibe_p_is_refused_before_the_model(self):
+        with mock.patch.object(vc, "BROKEN_VIBE", {"3.2.1": "test"}), \
+                self.assertRaises(vc.VibeCLIConfigError) as caught:
+            self.create()
+        self.assertEqual(caught.exception.reason, "config")
+        self.assertIn("does not work with this plugin: test", str(caught.exception))
+        self.assert_clean()
+
+
 class TestProcess(Base):
     def test_cancel_stops_the_run(self):
         self.behaviour(sleep=30)

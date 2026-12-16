@@ -1,4 +1,4 @@
-"""Hermes model provider ``vibe-cli``: Mistral Vibe 3.2.1 in programmatic mode (``vibe -p``).
+"""Hermes model provider ``vibe-cli``: Mistral Vibe (3.x, from 3.2.1) in programmatic mode (``vibe -p``).
 
 Documented Vibe interfaces only (docs/programmatic-mode.md, hooks); Vibe is not patched. Per request:
 
@@ -84,6 +84,15 @@ API_BASE_RE = re.compile(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.mistral\.ai/v1\Z
 LEGACY_CREDENTIALS_LINK = "../credentials.env"
 LEVELS_FILE = "thinking-levels.json"
 HOOK_SCRIPT = Path(__file__).with_name("vibe_hook.py")
+
+# Vibe versions this plugin runs: the same major version, from MIN_VIBE. The number only rules out what cannot
+# work; what the plugin relies on is checked on every run (protocol versions, the helper's fingerprint, strict
+# hooks, no native tool) and fails closed. tests/contract runs these checks against each real Vibe release.
+MIN_VIBE = (3, 2, 1)
+TESTED_VIBE = ("3.2.1", "3.2.2", "3.2.3", "3.2.4")  # passed tests/contract; another accepted version logs one warning
+BROKEN_VIBE: dict[str, str] = {}  # version: why it is refused
+_VIBE_VERSION = re.compile(r"(\d{1,6})\.(\d{1,6})\.(\d{1,6})")
+_noted_versions: set[str] = set()
 
 TOOL_NAMESPACE = "hermes"
 TOOL_PREFIX = "hermes_"
@@ -277,6 +286,25 @@ def _ensure_managed(path: Path, expected: str) -> None:
     if path.read_text(encoding="utf-8") != expected:
         raise VibeCLIConfigError(f"{LABEL}: managed file {path} was changed. Delete it to let the plugin "
                                  "recreate it.")
+
+
+def vibe_version_error(version: Any) -> str | None:
+    """Why this Vibe version cannot be used, or None. An accepted version that was never tested is logged
+    once per process."""
+    match = _VIBE_VERSION.fullmatch(version) if isinstance(version, str) else None
+    minimum = ".".join(map(str, MIN_VIBE))
+    if match is None:
+        return f"unknown Vibe version {str(version)[:40]!r} (expected {minimum} or a later {MIN_VIBE[0]}.x release)"
+    number = tuple(map(int, match.groups()))
+    if number < MIN_VIBE or number[0] != MIN_VIBE[0]:
+        return f"Vibe {version} is not supported (expected {minimum} or a later {MIN_VIBE[0]}.x release)"
+    if version in BROKEN_VIBE:
+        return f"Vibe {version} does not work with this plugin: {BROKEN_VIBE[version]}"
+    if version not in TESTED_VIBE and version not in _noted_versions:
+        _noted_versions.add(version)
+        logger.warning("%s: Vibe %s was not tested with this version of the plugin (tested: %s).", LABEL, version,
+                       ", ".join(TESTED_VIBE))
+    return None
 
 
 def vibe_credentials() -> dict[str, str]:
@@ -927,6 +955,7 @@ class AgentSocket:
         self.calls: list[dict[str, Any]] = []
         self.unexpected: list[str] = []
         self.initialized = False
+        self.version_error: str | None = None
         self.marks: dict[str, float] = {}  # monotonic time of the handshake and the first tools/call
         self._lock = threading.Lock()
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -967,6 +996,10 @@ class AgentSocket:
 
     def _reply(self, method: Any, params: dict[str, Any]) -> dict[str, Any]:
         if method == "agent/initialize" and params.get("protocolVersion") == 2:
+            problem = vibe_version_error(params.get("vibeVersion"))
+            if problem:  # refused before the model is called
+                self.version_error = problem
+                return {"error": {"code": ABORT_CODE, "message": problem}}
             with self._lock:
                 self.initialized = True
                 self.marks.setdefault("init", time.monotonic())
@@ -1406,6 +1439,8 @@ class VibeCLIClient:
             if isinstance(export, dict):
                 save_levels(ctx, export)
             marks.update(sock.marks)
+            if sock.version_error:
+                raise VibeCLIConfigError(f"{LABEL}: {sock.version_error}.")
             captures = read_captures(run / "captures", marks)
             result = interpret_run(export=export, captures=captures, sock=sock, model=model, thinking=thinking,
                                    names=names, stderr_tail=_stderr_tail(run, 1500))
@@ -1588,5 +1623,6 @@ def _load_sibling(suffix: str, file: str, *deps: Any):
 _eng = _load_sibling("_engine", "vibe_engine.py")
 _as = _load_sibling("_app_server", "vibe_as.py", _eng)
 _rs = _load_sibling("_run_server", "vibe_rs.py", _eng)  # rollback only
+_usage = _load_sibling("_usage", "vibe_usage.py")
 atexit.register(_as.POOL.shutdown)
 atexit.register(_rs.POOL.shutdown)
