@@ -119,7 +119,7 @@ home: `$HERMES_HOME` for the default profile, `$HERMES_HOME/profiles/<name>` for
 ```sh
 P=<profile>
 mkdir -p "$P/plugins/vibe-cli"
-cp __init__.py plugin.yaml vibe_cli.py vibe_engine.py vibe_as.py vibe_rs.py vibe_hook.py vibe_hook_rs.py \
+cp __init__.py plugin.yaml vibe_catalog.py vibe_usage.py vibe_cli.py vibe_engine.py vibe_as.py vibe_rs.py vibe_hook.py vibe_hook_rs.py \
    "$P/plugins/vibe-cli/"
 ```
 
@@ -154,6 +154,10 @@ model:
 plugins:
   enabled: [vibe-cli]
 ```
+
+The model picker is filled from Mistral's model catalogue for your key (`GET /v1/model-catalog`, the list
+Vibe itself reads), so new models appear without a plugin update; `hermes model --refresh` or
+`/model --refresh` reloads it at once.
 
 `model.default` is an alias from the Vibe catalogue, for example `zai-glm-5-3`, `zai-glm-5-3-flash`,
 `mistral-large-4-0` or `deepseek-v4-1-flash-1017`. Vibe's own default model is never used.
@@ -291,9 +295,9 @@ What the plugin does on your machine, before you install it:
   `warm_seconds` (10 min by default) without requests.
 - **Network.** Vibe sends the conversation, the declared Hermes tool schemas and the tool results to
   the Mistral API (`api.mistral.ai`, or `api.eu.mistral.ai` with `MISTRAL_VIBE_API_BASE`). The plugin
-  itself only reads the plan usage from that same API, when Hermes asks for it ([Plan usage](#plan-usage)).
+  itself only reads the model catalogue and the plan usage from that same API, when Hermes asks for it ([Plan usage](#plan-usage)).
 - **Credentials.** It reads one secret, `MISTRAL_VIBE_API_KEY`, through Hermes (`get_secret`), and
-  passes it to the Vibe process and, for the plan usage, to the Mistral API only. It reads no credential file.
+  passes it to the Vibe process and, for the model catalogue and plan usage, to the Mistral API only. It reads no credential file.
 - **Files.** It writes under `<profile>/vibe-cli/` only: two Vibe homes with managed configuration
   files, per-request run folders and Vibe session logs (deleted after each request), small state files
   (reasoning levels, metrics) and, for warm engines, lock files under `$HERMES_HOME/vibe-cli/`.
@@ -389,6 +393,7 @@ against upstream Hermes v0.23.6 and v1.0.0 (pinned by commit), with the dependen
 | `vibe_engine.py` | Warm-engine base: settings, shared slots, LRU eviction, pauses, sandbox. |
 | `vibe_rs.py` | Run-server engine (rollback only). |
 | `vibe_usage.py` | Plan usage for `/usage`. |
+| `vibe_catalog.py` | Live model discovery: ids, context windows, reasoning levels. |
 | `vibe_hook.py`, `vibe_hook_rs.py` | Vibe hooks (standard library only), for the `vibe -p` home and the warm home. |
 | `plugin.yaml` | Hermes manifest. |
 | `tests/` | Tests, fake Vibe, fake run-server, fake app-server, reference copy of the Vibe helper bootstrap. |

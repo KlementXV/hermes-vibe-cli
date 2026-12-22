@@ -615,6 +615,8 @@ def load_levels(ctx: ProfileContext) -> dict[str, list[str]]:
     with contextlib.suppress(OSError, ValueError, TypeError):
         stored = json.loads((ctx.state_dir / LEVELS_FILE).read_text(encoding="utf-8"))
         levels.update({str(k): [str(x) for x in v] for k, v in stored.items() if isinstance(v, list)})
+    # The catalog wins: a run's exported levels can be Vibe's generic set, which the API then refuses.
+    levels.update({k: v["levels"] for k, v in _catalog.cached(ctx).items() if v.get("levels")})
     return levels
 
 
@@ -1624,5 +1626,6 @@ _eng = _load_sibling("_engine", "vibe_engine.py")
 _as = _load_sibling("_app_server", "vibe_as.py", _eng)
 _rs = _load_sibling("_run_server", "vibe_rs.py", _eng)  # rollback only
 _usage = _load_sibling("_usage", "vibe_usage.py")
+_catalog = _load_sibling("_catalog", "vibe_catalog.py", _usage)
 atexit.register(_as.POOL.shutdown)
 atexit.register(_rs.POOL.shutdown)
