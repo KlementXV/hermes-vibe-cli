@@ -24,13 +24,23 @@ def _load_impl():
 
 _impl = _load_impl()
 
-# Models Vibe 3.2.1 offered this account (2026-12-04).
+# Only until the live catalog was read once (vibe_catalog.py): models Vibe 3.2.1 offered on 2026-12-04.
 FALLBACK_MODELS = (
     "zai-glm-5-3", "zai-glm-5-3-flash", "mistral-large-4-0", "mistral-medium-latest", "deepseek-v4-1-flash-1017",
 )
 
 
 class VibeCLIProfile(ProviderProfile):
+    # Hermes reads ``fallback_models`` directly (typed model names, validation): serve the last
+    # discovered catalog there too, and the static list only before the first discovery.
+    @property
+    def fallback_models(self):
+        return tuple(_impl._catalog.cached()) or self._seed_models
+
+    @fallback_models.setter
+    def fallback_models(self, value):
+        self._seed_models = tuple(value)
+
     def create_client(self, **client_kwargs):
         return _impl.VibeCLIClient(**client_kwargs)
 
@@ -44,7 +54,13 @@ class VibeCLIProfile(ProviderProfile):
         return {}, ({"reasoning_effort": effort} if effort else {})
 
     def fetch_models(self, **kwargs):
-        return None
+        return list(_impl._catalog.fetch()) or None
+
+    def get_model_context_length(self, model):
+        return (_impl._catalog.cached().get(model) or {}).get("context")
+
+    def live_context_length(self, model, **kwargs):
+        return (_impl._catalog.fetch().get(model) or {}).get("context")
 
     def fetch_account_usage(self, *, base_url=None, api_key=None):
         # Both arguments are this provider's placeholders: the key and endpoint come from the profile's secrets.
@@ -58,7 +74,6 @@ profile = VibeCLIProfile(
     api_mode="chat_completions",
     auth_type="external_process",
     supports_health_check=False,
-    supports_model_listing=False,
     env_vars=(),
     # Not acp://: Hermes never streams an acp:// route (agent/turn_api_call.py _should_stream).
     base_url="vibe://vibe-cli",
