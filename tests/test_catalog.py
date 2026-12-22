@@ -58,6 +58,12 @@ class TestCatalog(unittest.TestCase):
         self.assertEqual(profile.get_model_context_length("brand-new"), 1000)
         self.assertEqual(vc.load_levels(vc.resolve_profile_context())["brand-new"], ["off", "max"])
 
+    def test_catalog_levels_beat_exported_ones(self):
+        profile.fetch_models()
+        ctx = vc.resolve_profile_context()
+        vc.save_levels(ctx, {"config": {"models": {"brand-new": {"thinking_levels": ["low", "medium"]}}}})
+        self.assertEqual(vc.load_levels(ctx)["brand-new"], ["off", "max"])
+
     def test_unreachable_keeps_last_catalog(self):
         profile.fetch_models()
         self.answer = (500, {})
